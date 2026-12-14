@@ -30,6 +30,20 @@ Plan: build the pinned `core-image-minimal` with `kas build kas.yml`, write the 
 
 Done when: the image builds with no errors, the Pi boots it to a `root` login on the serial console, and `uname -a` shows the `linux-raspberrypi` kernel on `aarch64`.
 
+#### Problems encountered
+
+Five problems, in the order hit. The one that mattered most is the locked root account: the image built cleanly and booted, but nobody could have logged in.
+
+| # | Step | Symptom | Cause | Fix |
+|---|------|---------|-------|-----|
+| 1 | 3 | The kas container exits at once: `groupmod: Permission denied`, `error: failed switching to "builder"` | The image's entrypoint must start as root to create a `builder` user with the host's user and group IDs, then drop to it | Start the container with `-u root` |
+| 2 | 4 | The first build attempt ends in under a second: `/usr/bin/time: No such file or directory` | GNU `time` (for peak memory) is not installed on this host | Use the shell's built-in `time`, which reports only elapsed time |
+| 3 | 6 | Root cannot log in to the built image: its password field in `/etc/passwd` is `*`, a locked account | kas writes its own `local.conf` and leaves out poky's sample default `debug-tweaks`, which gives root an empty password | Add `allow-empty-password empty-root-password allow-root-login` to `EXTRA_IMAGE_FEATURES` in `kas.yml` and rebuild (41 s). Development only: replace with a real password before the Pi is an access point |
+| 4 | 9 | The SD card vanishes from `lsblk` between two runs | The USB card reader came loose (`USB disconnect` in `journalctl -k`) | Plug the reader back in and check the device name again before writing to it |
+| 5 | 12 | Pi powered on, serial console completely silent | The SD card was still in the laptop's card reader. The Pi has no storage of its own for an OS, and its bootloader prints nothing to the serial port by default | Move the card to the Pi and power-cycle it (unplug and replug USB-C, as the Pi has no power button) |
+
+Problem 3 was caught by checking the built root filesystem before flashing rather than after a failed login. Problem 5 shows that a silent console does not mean bad wiring: check the Pi's LEDs first (no flickering green LED means no card being read).
+
 Commands, in the order run, and why:
 
 1. `which kas kas-container docker podman bmaptool`, `nproc`, `free -g`, `df -h .`: see what the build host has before starting. kas is not installed on the host, but Docker and `bmaptool` are, and the `ghcr.io/siemens/kas/kas:4.8` image from iteration 1 is still pulled, so kas runs in that container. The host has 16 threads, 14 GB of RAM and 75 GB free: enough disk for `core-image-minimal`, but RAM is tight for 16 parallel compiler jobs, so the build is capped at 8 (`BB_NUMBER_THREADS=8`, `PARALLEL_MAKE="-j 8"`).
@@ -45,11 +59,11 @@ Commands, in the order run, and why:
    ```
    - `-v "$PWD":/work` and `-w /work`: the container builds this checkout; `build/` lands in it, as on the host.
    - The two cache mounts with `DL_DIR` and `SSTATE_DIR`: inside the container `${TOPDIR}/../../yocto-cache` would point outside the mount and be lost with the container, so the caches are mounted and named in the environment, which overrides the `?=` lines in `kas.yml` (as its comment says).
-   - `-u root` with `USER_ID`/`GROUP_ID`: the image's entrypoint needs root to make a `builder` user with the host's IDs, then drops to it, so built files belong to the host user. Without `-u root` it fails with `groupmod: Permission denied`.
+   - `-u root` with `USER_ID`/`GROUP_ID`: the image's entrypoint needs root to make a `builder` user with the host's IDs, then drops to it, so built files belong to the host user. **Problem 1:** without `-u root` it fails with `groupmod: Permission denied`.
    - `--rm`: nothing is kept in the container; everything is in the mounts.
 
    Result (18 s): `ENABLE_UART="1"`, `SERIAL_CONSOLES="115200;ttyS0"`, `BB_NUMBER_THREADS="8"`, `PARALLEL_MAKE="-j 8"`, `DL_DIR="/downloads"`, `SSTATE_DIR="/sstate"`, and `IMAGE_FSTYPES` includes `wic.bz2 wic.bmap`, the SD card image and its block map for `bmaptool`.
-4. The build: the same `docker run` line with `build kas.yml` in place of `shell ...`, output saved to `build/kas-build.log` (in `build/`, so not committed) to read back after. The first try, wrapped in `/usr/bin/time -v` to also record peak memory, failed at once: GNU `time` is not installed on this host. Rerun with the shell's built-in `time`, which gives only the elapsed time.
+4. The build: the same `docker run` line with `build kas.yml` in place of `shell ...`, output saved to `build/kas-build.log` (in `build/`, so not committed) to read back after. **Problem 2:** the first try, wrapped in `/usr/bin/time -v` to also record peak memory, failed at once: GNU `time` is not installed on this host. Rerun with the shell's built-in `time`, which gives only the elapsed time.
 
    Result: done in 30 min 2 s, exit code 0, no warnings or errors. All 3729 tasks succeeded, 1913 of them restored from shared state instead of rebuilt: the sstate summary showed a 47% match (825 of 1754 tasks), from the cache that another Yocto project on this host had already filled. Disk use went from 44 GB to 82 GB; `build/` is 29 GB.
 5. `ls -lL build/tmp/deploy/images/raspberrypi4-64/`: find what the build made. The SD card image `core-image-minimal-raspberrypi4-64.rootfs.wic.bz2` (28 MB compressed) with its `.wic.bmap`, the kernel `Image` (Linux 6.6.63 from `linux-raspberrypi`), and the GPU firmware in `bootfiles/`.
@@ -58,10 +72,10 @@ Commands, in the order run, and why:
    - `cat bootfiles/cmdline.txt`: the kernel gets `console=serial0,115200`, so boot messages go to the UART.
    - `grep ttyS0 .../rootfs/etc/inittab` (in the image's work folder): a `getty` runs on `ttyS0` at 115200, so a login prompt appears there.
    - The `.wic.bmap` gives an image of 181 MB of which only 69 MB (16970 blocks of 4 KiB) hold data: `bmaptool` writes just those, faster than `dd` writing the whole image.
-   - `grep '^root' .../rootfs/etc/passwd`: check root can log in. It could not: the password field was `*`, a locked account. Poky's sample `local.conf` adds `debug-tweaks` (an empty root password) for development, but kas writes its own `local.conf` without those sample defaults.
+   - `grep '^root' .../rootfs/etc/passwd`: check root can log in. **Problem 3:** it could not: the password field was `*`, a locked account. Poky's sample `local.conf` adds `debug-tweaks` (an empty root password) for development, but kas writes its own `local.conf` without those sample defaults.
 7. Added a `login` block to `kas.yml` with `EXTRA_IMAGE_FEATURES += "allow-empty-password empty-root-password allow-root-login"`: root logs in with no password. These three features are what `debug-tweaks` turns on for logins, named one by one so nothing else comes with them. This is for development only, and is marked in `kas.yml` to be replaced by a real password before the Pi runs as an access point.
 8. The same `build kas.yml` again, output in `build/kas-build-2.log`. Result: 41 s, no warnings or errors, only 11 of 3729 tasks rerun (the root filesystem and the images made from it). `/etc/passwd` now has `root::0:0:...`, an empty password.
-9. `lsblk -o NAME,SIZE,MODEL,MOUNTPOINTS` with the SD card in a USB card reader on the laptop: find the card's device. It is `/dev/sda` (29.7 GiB, a 32 GB card, with three partitions left from an earlier image, none mounted); `sdb` (0 B) is the reader's empty second slot, and `nvme0n1` is the laptop's own drive. The first time, `lsblk` then showed no `sda` at all: the kernel log (`journalctl -k`) showed a plain `USB disconnect` of the reader, which had come loose. Plugged back in, it was `sda` again.
+9. `lsblk -o NAME,SIZE,MODEL,MOUNTPOINTS` with the SD card in a USB card reader on the laptop: find the card's device. It is `/dev/sda` (29.7 GiB, a 32 GB card, with three partitions left from an earlier image, none mounted); `sdb` (0 B) is the reader's empty second slot, and `nvme0n1` is the laptop's own drive. **Problem 4:** the next `lsblk` showed no `sda` at all: the kernel log (`journalctl -k`) showed a plain `USB disconnect` of the reader, which had come loose. Plugged back in, it was `sda` again.
 10. Write the image to the card:
     ```
     sudo bmaptool copy build/tmp/deploy/images/raspberrypi4-64/core-image-minimal-raspberrypi4-64.rootfs.wic.bz2 /dev/sda
@@ -72,7 +86,7 @@ Commands, in the order run, and why:
     ```
     picocom -b 115200 /dev/ttyUSB0
     ```
-    Then moved the SD card from the laptop to the Pi and plugged in USB-C power. The Pi has no storage of its own for an OS: its EEPROM bootloader only looks for one on the SD card, USB or the network. On the first power-on the card was still in the laptop, so the bootloader found nothing and the console stayed silent.
+    Then moved the SD card from the laptop to the Pi and plugged in USB-C power. The Pi has no storage of its own for an OS: its EEPROM bootloader only looks for one on the SD card, USB or the network. **Problem 5:** on the first power-on the card was still in the laptop, so the bootloader found nothing and the console stayed silent.
 13. At the `raspberrypi4-64 login:` prompt, logged in as `root` with no password, and ran `uname -a`.
 
 Result: the Pi booted the image to a root shell on the serial console, about 4 s after the kernel started. `uname -a` gives `Linux raspberrypi4-64 6.6.63-v8 #1 SMP PREEMPT ... aarch64 GNU/Linux`, the `linux-raspberrypi` kernel on 64-bit ARM, built by this image's GCC 13.5.0. The boot log shows a Raspberry Pi 4 Model B Rev 1.5, all 4 CPUs started, and the root filesystem mounted from `mmcblk0p2`.
