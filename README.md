@@ -18,9 +18,69 @@ Machine: `raspberrypi4-64` (the board is a Raspberry Pi 4 Model B; 64-bit, since
 
 Done when: `kas checkout` fetches every layer at its pinned commit, and every layer is compatible with scarthgap with its dependencies present.
 
+#### Problems encountered
+
+Three problems, in the order hit. None stopped the iteration, but the third meant the first "done" was weaker than it looked.
+
+| # | Step | Symptom | Cause | Fix |
+|---|------|---------|-------|-----|
+| 1 | 1 | The Pi model was unknown, and plugging the Pi's USB-C into the laptop showed nothing: no new device in `lsusb`, no `/dev/ttyACM*` or `/dev/ttyUSB*`, no new network interface | A Pi 4's USB-C port is only a power input unless the image sets it up as a USB device, and the card in it had no such image | Identify the board by its ports instead (step 1). The boot log in iteration 2 later confirmed it: `Raspberry Pi 4 Model B Rev 1.5` |
+| 2 | 3 | `which kas` finds nothing | kas is not installed on this host | Run kas from its official container, `ghcr.io/siemens/kas/kas:4.8`, with Docker, which is installed. The container also gives every build the same tools whatever the host has |
+| 3 | 7 | The checks passed, but they only proved the layers' text files say the right things, not that BitBake accepts them | `grep` on `layer.conf` reads a few lines; BitBake also checks layer priorities, parses every recipe, and can fail on a recipe the greps never look at | Add a check by BitBake itself (step 8): list the layers, parse all recipes, print the machine settings |
+
+Commands, in the order run, and why:
+
+1. Identify the board, since the Pi model decides the Yocto machine and the Wi-Fi chip. With the Pi's USB-C plugged into the laptop:
+   ```
+   lsusb
+   journalctl -k --since "-15 min" | grep -iE 'usb|tty|cdc|rndis'
+   ls /dev/ttyACM* /dev/ttyUSB*
+   ip -br link
+   ```
+   `lsusb` and the kernel log would show a Pi that presents itself as a USB device, `ttyACM`/`ttyUSB` a serial port, and `ip` a USB network interface. **Problem 1:** none appeared. Identified from the ports instead: USB-C power, two micro-HDMI, a headphone jack, and camera (CSI) and display (DSI) connectors. Only a Pi 4 has all of these: a Pi 3 and older have micro-USB power and one full-size HDMI, and a Pi 5 has no headphone jack.
+2. Find the newest commit of each layer's scarthgap branch, to pin to:
+   ```
+   git ls-remote https://git.yoctoproject.org/poky refs/heads/scarthgap
+   git ls-remote https://git.yoctoproject.org/meta-raspberrypi refs/heads/scarthgap
+   ```
+   `ls-remote` asks the server without cloning anything. Result: poky `0096c708…`, meta-raspberrypi `018d4446…`. scarthgap is Yocto 5.0, the current long-term support release, so it keeps getting fixes.
+3. `which kas docker` and `ls ~/yocto-cache`: check the build tools. **Problem 2:** kas is not installed; Docker is. A shared download and shared-state cache already exists in `~/yocto-cache`, so later builds can reuse it.
+4. Wrote `kas.yml`, the one file that describes the whole build:
+   - `header: version: 14`: the kas config format version, which kas 4.8 reads.
+   - `machine: raspberrypi4-64`, `distro: poky`, `target: core-image-minimal`: the board, poky's reference distro settings, and the smallest image that boots to a shell.
+   - `local_conf_header` `cache` block: puts `DL_DIR` (downloaded sources) and `SSTATE_DIR` (shared state, built results BitBake can reuse) in `yocto-cache/` outside the checkout, since they grow to tens of GB. With `?=`, the environment can override them, which the container builds do.
+   - `repos`: each layer with its URL, branch and pinned `commit`. The commit makes the sources the same on every build until it is edited here; the branch only says where it came from.
+5. Wrote `.gitignore` with `build/`, `poky/` and `meta-raspberrypi/`: the layers are cloned by kas from the pins and the build output is regenerated, so neither belongs in this repo.
+6. Fetch the layers at their pins:
+   ```
+   docker run --rm --user root -v "$PWD":/work -w /work \
+     -e USER_ID=$(id -u) -e GROUP_ID=$(id -g) \
+     ghcr.io/siemens/kas/kas:4.8 checkout kas.yml
+   ```
+   `checkout` only clones and checks out the repos and writes the build configuration, with no build. `--user root` with `USER_ID`/`GROUP_ID` lets the container's entrypoint make a user with the host's IDs, so the cloned files belong to the host user. Result: 38 s, mostly cloning poky; both repos checked out at their pinned commits.
+7. Check the checkout against the done-when:
+   - `git -C poky rev-parse HEAD` and the same for `meta-raspberrypi`: each repo is at its pinned commit.
+   - `grep -h 'LAYERSERIES_COMPAT\|LAYERDEPENDS'` on the `conf/layer.conf` of `poky/meta`, `poky/meta-poky` and `meta-raspberrypi`: `LAYERSERIES_COMPAT` lists the Yocto releases a layer works with, and `LAYERDEPENDS` the layers it needs. All three list `scarthgap` (meta-raspberrypi lists `nanbield scarthgap`), and both `meta-poky` and `meta-raspberrypi` depend only on `core`, which is poky's `meta`.
+   - `ls meta-raspberrypi/conf/machine/raspberrypi4-64.conf`: the machine named in `kas.yml` exists in the pinned layer.
+
+   **Problem 3:** these only read text in the layers' config files.
+8. Have BitBake check the same things, without building:
+   ```
+   docker run --rm --user root -v "$PWD":/work -w /work \
+     -v ~/yocto-cache/downloads:/downloads -v ~/yocto-cache/sstate-cache:/sstate \
+     -e USER_ID=$(id -u) -e GROUP_ID=$(id -g) -e DL_DIR=/downloads -e SSTATE_DIR=/sstate \
+     ghcr.io/siemens/kas/kas:4.8 shell kas.yml -c \
+     "bitbake-layers show-layers && bitbake -p && bitbake -e | grep -E '^(MACHINE|DISTRO|TUNE_FEATURES|TARGET_ARCH|PREFERRED_PROVIDER_virtual/kernel)='"
+   ```
+   - `shell kas.yml -c`: runs a command in the build environment kas sets up, instead of a build.
+   - `bitbake-layers show-layers`: the layers BitBake actually loaded, with their priorities (a higher priority wins when two layers provide the same recipe).
+   - `bitbake -p`: parse every recipe in every layer and stop. A recipe that is broken or incompatible with this release fails here.
+   - `bitbake -e | grep`: the final value of the variables that decide what gets built for this board.
+   - The cache mounts with `DL_DIR` and `SSTATE_DIR`: inside the container, `${TOPDIR}/../../yocto-cache` would point outside the mount, so the caches are mounted and named in the environment.
+
 Result: both repos checked out at their pinned commits (38 s in the `ghcr.io/siemens/kas/kas:4.8` container), and both layers passed both checks. poky's `meta` and `meta-poky` and `meta-raspberrypi` all list `scarthgap` in `LAYERSERIES_COMPAT`, each depends only on `core`, and meta-raspberrypi has `conf/machine/raspberrypi4-64.conf`. Checked-out layers and `build/` are in `.gitignore`.
 
-Those checks read `layer.conf` directly, so BitBake then checked the same in `kas shell kas.yml -c "bitbake-layers show-layers && bitbake -p"` (20 s, no build). It loaded all three layers (`raspberrypi` priority 9, `core` and `yocto` priority 5) and parsed all 961 recipes with no errors or warnings (1923 targets, 76 skipped). `bitbake -e` shows `MACHINE="raspberrypi4-64"`, `TARGET_ARCH="aarch64"`, `TUNE_FEATURES="aarch64 crc cortexa72"` and the kernel `linux-raspberrypi`.
+BitBake then confirmed it (20 s, exit code 0, no build). It loaded all three layers (`raspberrypi` priority 9, `core` and `yocto` priority 5) and parsed all 961 recipes with no errors or warnings (1923 targets, 76 skipped). `bitbake -e` shows `MACHINE="raspberrypi4-64"`, `DISTRO="poky"`, `TARGET_ARCH="aarch64"`, `TUNE_FEATURES="aarch64 crc cortexa72"` (code compiled for the Pi 4's Cortex-A72 cores) and the kernel `linux-raspberrypi`.
 
 ### 2. Build and boot the minimal image
 
