@@ -19,3 +19,5 @@ Machine: `raspberrypi4-64` (the board is a Raspberry Pi 4 Model B; 64-bit, since
 Done when: `kas checkout` fetches every layer at its pinned commit, and every layer is compatible with scarthgap with its dependencies present.
 
 Result: both repos checked out at their pinned commits (38 s in the `ghcr.io/siemens/kas/kas:4.8` container), and both layers passed both checks. poky's `meta` and `meta-poky` and `meta-raspberrypi` all list `scarthgap` in `LAYERSERIES_COMPAT`, each depends only on `core`, and meta-raspberrypi has `conf/machine/raspberrypi4-64.conf`. Checked-out layers and `build/` are in `.gitignore`.
+
+Those checks read `layer.conf` directly, so BitBake then checked the same in `kas shell kas.yml -c "bitbake-layers show-layers && bitbake -p"` (20 s, no build). It loaded all three layers (`raspberrypi` priority 9, `core` and `yocto` priority 5) and parsed all 961 recipes with no errors or warnings (1923 targets, 76 skipped). `bitbake -e` shows `MACHINE="raspberrypi4-64"`, `TARGET_ARCH="aarch64"`, `TUNE_FEATURES="aarch64 crc cortexa72"` and the kernel `linux-raspberrypi`.
