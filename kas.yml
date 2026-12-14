@@ -20,6 +20,17 @@ local_conf_header:
   cache: |
     DL_DIR ?= "${TOPDIR}/../../yocto-cache/downloads"
     SSTATE_DIR ?= "${TOPDIR}/../../yocto-cache/sstate-cache"
+  # Serial console on GPIO 14 (TX) and 15 (RX), 115200 baud: watch the boot and
+  # log in without a monitor or network. meta-raspberrypi then adds
+  # enable_uart=1 to config.txt and a getty on the UART.
+  uart: |
+    ENABLE_UART = "1"
+  # Development only: root logs in with no password. kas writes its own
+  # local.conf, without poky's sample defaults, so without this root is locked
+  # and nobody can log in. Replace with a real password before the Pi is used
+  # as an access point.
+  login: |
+    EXTRA_IMAGE_FEATURES += "allow-empty-password empty-root-password allow-root-login"
 
 repos:
   # Yocto base: BitBake, OpenEmbedded-Core, poky distro settings
