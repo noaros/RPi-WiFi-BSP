@@ -76,7 +76,7 @@ Commands, in the order run, and why:
    - `bitbake-layers show-layers`: the layers BitBake actually loaded, with their priorities (a higher priority wins when two layers provide the same recipe).
    - `bitbake -p`: parse every recipe in every layer and stop. A recipe that is broken or incompatible with this release fails here.
    - `bitbake -e | grep`: the final value of the variables that decide what gets built for this board.
-   - The cache mounts with `DL_DIR` and `SSTATE_DIR`: inside the container, `${TOPDIR}/../../yocto-cache` would point outside the mount, so the caches are mounted and named in the environment.
+   - The cache mounts with `DL_DIR` and `SSTATE_DIR`: inside the container `TOPDIR` is `/work/build`, so `${TOPDIR}/../../yocto-cache` is `/yocto-cache` on the container's own filesystem, which `--rm` throws away. Instead, the caches are mounted and named in the environment.
 
 Result: both repos checked out at their pinned commits (38 s in the `ghcr.io/siemens/kas/kas:4.8` container), and both layers passed both checks. poky's `meta` and `meta-poky` and `meta-raspberrypi` all list `scarthgap` in `LAYERSERIES_COMPAT`, each depends only on `core`, and meta-raspberrypi has `conf/machine/raspberrypi4-64.conf`. Checked-out layers and `build/` are in `.gitignore`.
 
@@ -118,7 +118,7 @@ Commands, in the order run, and why:
      shell kas.yml -c 'bitbake -e core-image-minimal | grep -E "^(ENABLE_UART|BB_NUMBER_THREADS|PARALLEL_MAKE|DL_DIR|SSTATE_DIR|IMAGE_FSTYPES|SERIAL_CONSOLES)="'
    ```
    - `-v "$PWD":/work` and `-w /work`: the container builds this checkout; `build/` lands in it, as on the host.
-   - The two cache mounts with `DL_DIR` and `SSTATE_DIR`: inside the container `${TOPDIR}/../../yocto-cache` would point outside the mount and be lost with the container, so the caches are mounted and named in the environment, which overrides the `?=` lines in `kas.yml` (as its comment says).
+   - The two cache mounts with `DL_DIR` and `SSTATE_DIR`: inside the container `TOPDIR` is `/work/build`, so `${TOPDIR}/../../yocto-cache` is `/yocto-cache` on the container's own filesystem, which `--rm` throws away. Instead, the caches are mounted and named in the environment, which overrides the `?=` lines in `kas.yml` (as its comment says).
    - `-u root` with `USER_ID`/`GROUP_ID`: the image's entrypoint needs root to make a `builder` user with the host's IDs, then drops to it, so built files belong to the host user. **Problem 1:** without `-u root` it fails with `groupmod: Permission denied`.
    - `--rm`: nothing is kept in the container; everything is in the mounts.
 
