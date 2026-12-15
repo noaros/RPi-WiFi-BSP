@@ -411,3 +411,18 @@ Found in this iteration, for later ones:
 - The `down` lines do not put the `FORWARD` policy back to `ACCEPT`. That is harmless for now, since nothing else forwards.
 - Clients get IPv4 only: no IPv6 address or route is offered on `wlan0`.
 - From earlier iterations, unchanged: brcmfmac's power save (the slow pings of iteration 4), udhcpd's 2-hour lease file writes, the CMA reservation, the wrong clock, and root with an empty password (step 16 found no login service listening, so it is not reachable from the network yet).
+
+### 6. Show connected clients on a web page
+
+Started Dec 15, 2026
+
+Plan: the first piece of the dashboard. A page served by the Pi lists the clients joined to `RPi-WiFi-BSP`, with each one's signal strength, connected time and bytes sent and received, refreshed every few seconds. Channel usage and throughput graphs come later. Three pieces:
+- **A web server: busybox `httpd`.** poky's busybox already packages an init script for it (`busybox-httpd`, serving `/srv/www`), but its defconfig leaves `CONFIG_HTTPD` off. A config fragment in meta-ap's busybox bbappend turns on `CONFIG_HTTPD` and `CONFIG_FEATURE_HTTPD_CGI`; nothing new to build or add as a layer (lighttpd or a Go or Python service can come later if the dashboard outgrows it). The init script's default listens on every address; meta-ap changes it to `-p 192.168.4.1:80 -u nobody`, so the page is reachable only from the access point side, not from the home network on `eth0` (where root still has an empty password), and the CGI script does not run as root.
+- **A CGI script, `/srv/www/cgi-bin/clients`**, in shell. It reads `iw dev wlan0 station dump` (nl80211 lets users other than root read it; to check on the Pi) and prints one JSON object per station: MAC address, signal (dBm), connected time, rx and tx bytes and tx bitrate. Each station's IP address comes from `ip neigh show dev wlan0`, not udhcpd's lease file, which is written only every 2 hours and needs root to signal.
+- **A static page, `/srv/www/index.html`**, with a few lines of plain JavaScript that fetch `/cgi-bin/clients` every 2 seconds and fill a table. No libraries.
+
+All three go in a new recipe, `meta-ap/recipes-ap/ap-dashboard/ap-dashboard.bb`, which installs the page and the script and depends on `busybox-httpd` and `iw`; `kas.yml` adds `ap-dashboard` to the image.
+
+The page shows clients' MAC addresses, so screenshots and output in this log leave them out (or show them masked), as in iteration 4.
+
+Done when: the image builds with no errors; at boot `httpd` is running as `nobody` and `netstat -ltn` shows port 80 on `192.168.4.1` only; from the phone joined to `RPi-WiFi-BSP`, `http://192.168.4.1/cgi-bin/clients` returns JSON with one station, and `http://192.168.4.1/` shows a table with one row whose signal matches `iw dev wlan0 station dump` on the Pi and whose byte counts go up while the phone loads a web page; a second device joining adds a second row (if one is at hand); and from the laptop on the home network, port 80 on the Pi's `eth0` address is refused (logged as "refused", without the address).
