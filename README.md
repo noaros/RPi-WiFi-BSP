@@ -244,3 +244,16 @@ Found in this iteration, for later ones:
 - The regulatory domain is unset (`country 00`), which limits channels and transmit power. An access point needs the country set.
 - `brcmfmac` turns power save on when `wlan0` comes up (`power save enabled`). An access point usually wants it off.
 - The CMA reservation and the wrong clock from iteration 2 are unchanged.
+
+### 4. Broadcast an access point
+
+Started Dec 15, 2026
+
+Plan: make the Pi a WPA2 access point that a phone can join and get an address from. No routing to Ethernet and no dashboard yet. Three pieces:
+- **hostapd** runs the access point. It is in meta-openembedded's `meta-oe` layer (`hostapd_2.10`), so add meta-openembedded to `kas.yml`, pinned to a scarthgap commit, with only `meta-oe` enabled. dnsmasq is not used yet: its layer, `meta-networking`, also needs `meta-python`, and busybox's `udhcpd` does the DHCP job with nothing extra (poky's busybox already has `CONFIG_UDHCPD=y`).
+- **A static address on `wlan0`** (`192.168.4.1/24`) and a DHCP range for clients (`192.168.4.10` to `.50`). Replace poky's `/etc/network/interfaces` with our own. This also checks iteration 3's lead on `ip: SIOCGIFFLAGS: No such device`: if it comes from the `auto /en*=eth` line, it goes away with that line.
+- **Our own layer, `meta-ap/`, in this repo**, to install the config files: a `hostapd.bbappend` (with `hostapd.conf`), an `init-ifupdown.bbappend` (with `interfaces`) and a `udhcpd.conf` for busybox. `hostapd.conf` sets the SSID, 2.4 GHz channel 6 with 802.11n, WPA2-PSK, and `country_code=US` with `ieee80211d=1`, which also sets the regulatory domain left unset in iteration 3.
+
+The Wi-Fi passphrase must not be committed. `hostapd.conf` gets it from a BitBake variable, `AP_PASSPHRASE`, which kas passes in from the environment (`env:` in `kas.yml`); the recipe stops the build with an error if it is not set or is shorter than WPA's 8 characters. It ends up only in the image and in `build/`, which git ignores, and the log will never print it.
+
+Done when: the image builds with no errors; at boot hostapd starts on `wlan0` with no errors and `iw reg get` shows `country US`; `iw dev wlan0 info` shows type `AP` on channel 6; a phone joins the network and gets an address in the DHCP range; and from the Pi, `iw dev wlan0 station dump` lists one station and pinging the phone's address succeeds (logged with the station's MAC address left out).
