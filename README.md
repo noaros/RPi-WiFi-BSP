@@ -2,7 +2,7 @@
 
 ## Goal
 
-Build a custom embedded Linux image (board support package) for the Raspberry Pi 4 with Yocto. The Pi boots straight into a Wi-Fi access point that routes its clients to the internet over Ethernet. The image is laid out as a product BSP, with its own distro, image recipe and package groups in its own layer. The access point's Wi-Fi throughput is measured and tuned (power save, band, channel width), with the results recorded.
+Build a custom embedded Linux image (board support package) for the Raspberry Pi 4 with Yocto. The Pi boots straight into a Wi-Fi access point that routes its clients to the internet over Ethernet. The build is laid out the way a product's is: its own machine, derived from `raspberrypi4-64`, with its own kernel configuration and device tree changes; and its own distro, image recipe and package groups. The access point's Wi-Fi throughput is measured and tuned (power save, band, channel width), with the results recorded.
 
 ## Log
 
