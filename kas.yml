@@ -33,6 +33,10 @@ local_conf_header:
   # as an access point.
   login: |
     EXTRA_IMAGE_FEATURES += "allow-empty-password empty-root-password allow-root-login"
+  # Development only: iperf3, for the Wi-Fi throughput tests (the wifi-test
+  # image feature, defined in meta-ap's rpi-ap-image).
+  test-tools: |
+    EXTRA_IMAGE_FEATURES += "wifi-test"
 
 # The Wi-Fi passphrase is never committed. kas passes AP_PASSPHRASE from the
 # environment to BitBake, and the hostapd build stops with an error if it is

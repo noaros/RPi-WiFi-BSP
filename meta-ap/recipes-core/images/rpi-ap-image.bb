@@ -18,6 +18,12 @@ IMAGE_INSTALL = "\
     ${CORE_IMAGE_EXTRA_INSTALL} \
 "
 
+# Test tools, only in images built with the "wifi-test" image feature (see
+# kas.yml): iperf3, to measure the access point's Wi-Fi throughput. Its server
+# is started by hand, never at boot. Defining FEATURE_PACKAGES_<name> makes
+# <name> a valid image feature, as core-image does for tools-debug.
+FEATURE_PACKAGES_wifi-test = "iperf3"
+
 IMAGE_LINGUAS = ""
 
 # As core-image-minimal: the root filesystem is at least 8 MiB
