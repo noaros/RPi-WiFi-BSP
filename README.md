@@ -155,3 +155,15 @@ Found in the boot log, for later iterations:
 - This board has 1 GB of RAM, of which 512 MiB is reserved for the GPU and camera (the CMA pool), leaving about 390 MB for Linux. Shrinking that pool is worth doing on a headless access point.
 - The Wi-Fi chip shows up (`mmc1: new high speed SDIO card`), but the image has no Wi-Fi driver firmware, so there is no `wlan0`: `ip: SIOCGIFFLAGS: No such device` while setting up network interfaces. That is the next iteration's first job.
 - The clock reads `Fri Mar 9 12:34:56 UTC 2018`: the Pi has no battery-backed clock and the image has no NTP client, so the time is wrong until something sets it.
+
+### 3. Bring up the Wi-Fi interface
+
+Started Dec 15, 2026
+
+Plan: get `wlan0` working on the Pi 4's onboard Cypress CYW43455 chip. The iteration 2 build shows two things missing, not one:
+- The driver: `brcmfmac` and the wireless stack it needs (`cfg80211`) are built as kernel modules (`CONFIG_BRCMFMAC=m`, `CONFIG_CFG80211=m`), but the image has no `/lib/modules` at all. meta-raspberrypi asks for `kernel-modules` and the Wi-Fi firmware in `MACHINE_EXTRA_RRECOMMENDS`, but only `packagegroup-base` installs that list, and `core-image-minimal` installs only `packagegroup-core-boot`.
+- The firmware: the chip loads its own firmware from `/lib/firmware` when the driver starts, and the image has none.
+
+So add to `kas.yml`, in `IMAGE_INSTALL`: `kernel-module-brcmfmac` (which pulls in `cfg80211` and the other modules it depends on), `linux-firmware-rpidistro-bcm43455` (the firmware and its settings file), `wireless-regdb-static` (the regulatory database `cfg80211` reads for which channels and power levels are allowed) and `iw` (to see and test the interface). The firmware recipe carries `LICENSE_FLAGS = "synaptics-killswitch"`, so BitBake will refuse it until that flag is added to `LICENSE_FLAGS_ACCEPTED`; read the license first. Only these named modules, not all of `kernel-modules`, to keep the image small. No access point yet: hostapd and dnsmasq come from meta-openembedded in a later iteration.
+
+Done when: the image builds with no errors; on the Pi, the boot log shows `brcmfmac` loading the CYW43455 firmware with no errors; `ip link` lists `wlan0`; `iw list` shows `AP` among the supported interface modes; and `iw dev wlan0 scan` finds nearby networks (logged as a count only, with no network names or addresses).
