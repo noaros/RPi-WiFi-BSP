@@ -1,30 +1,18 @@
 SUMMARY = "Package groups for the Raspberry Pi Wi-Fi access point"
 LICENSE = "MIT"
 
-# The Wi-Fi modules and firmware are for one machine
+# The NAT kernel modules are named for one machine's kernel
 PACKAGE_ARCH = "${MACHINE_ARCH}"
 
 inherit packagegroup
 
 PACKAGES = "${PN}-wifi ${PN}-ap ${PN}-nat"
 
-# Onboard Wi-Fi (Cypress CYW43455, brcmfmac driver). The image installs
-# neither kernel modules nor firmware by itself, and the driver is a module.
-# - kernel-module-brcmfmac: the driver; pulls in cfg80211 and brcmutil
-# - kernel-module-brcmfmac-wcc: the driver's code for this chip's vendor.
-#   brcmfmac loads it by name at runtime, so nothing pulls it in for us:
-#   without it, brcmf_fwvid_request_module: mod=wcc: failed, and no wlan0
-# - linux-firmware-rpidistro-bcm43455: the chip's firmware and the Pi's
-#   brcmfmac settings (the firmware Raspberry Pi OS ships; its licence flag
-#   is accepted in the rpi-ap distro)
-# - wireless-regdb-static: which channels and power levels are allowed
+# Wi-Fi tools. The driver, firmware and regulatory database are board
+# support, installed by the rpi4-ap machine (meta-rpi-ap-bsp).
 # - iw: inspect and test the interface
-SUMMARY:${PN}-wifi = "Onboard Wi-Fi driver, firmware and tools"
+SUMMARY:${PN}-wifi = "Wi-Fi tools"
 RDEPENDS:${PN}-wifi = "\
-    kernel-module-brcmfmac \
-    kernel-module-brcmfmac-wcc \
-    linux-firmware-rpidistro-bcm43455 \
-    wireless-regdb-static \
     iw \
 "
 

@@ -1,0 +1,12 @@
+# /dev/serial0 and /dev/serial1 point to the UARTs the device tree's serial0
+# and serial1 aliases name. The kernel's console=serial0 follows the same
+# aliases, so /dev/serial0 is the serial console's UART: ttyAMA0 (the PL011)
+# with the disable-bt overlay, ttyS0 (the mini UART) without it.
+# N is the UART's device tree path, such as /soc/serial@7e201000; each alias
+# file holds a path ending in a NUL byte, so it is matched with grep -F.
+KERNEL=="ttyAMA[0-9]*|ttyS[0-9]*", PROGRAM="/bin/sh -c '\
+    N=$$(readlink /sys/class/tty/%k/device/of_node | sed s/.*base//); \
+    case $$N in /*) ;; *) exit 1;; esac; \
+    for i in 0 1; do \
+        grep -qF $$N /proc/device-tree/aliases/serial$$i 2>/dev/null && echo $$i && exit 0; \
+    done; exit 1'", SYMLINK+="serial%c"

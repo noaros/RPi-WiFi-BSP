@@ -7,14 +7,17 @@
 header:
   version: 14
 
-machine: raspberrypi4-64
+# The machine (board support) is this repo's own, in meta-rpi-ap-bsp, built on
+# meta-raspberrypi's raspberrypi4-64
+machine: rpi4-ap
 # The distro, image and package groups are this repo's own, in meta-ap
 distro: rpi-ap
 target: rpi-ap-image
 
 # Only what belongs to this build, not to the product: where the caches are,
-# and the development-only root login. The product settings (serial console,
-# licence flags, packages) are in meta-ap's rpi-ap distro and rpi-ap-image.
+# and the development-only root login. The product settings (licence flags,
+# packages) are in meta-ap's rpi-ap distro and rpi-ap-image, and the board's
+# (serial console, kernel configuration) in meta-rpi-ap-bsp's rpi4-ap machine.
 local_conf_header:
   # Downloads and shared state grow to tens of GB: keep them outside the
   # checkout, in yocto-cache/ two levels up from the build folder. That is
@@ -62,8 +65,10 @@ repos:
     layers:
       meta-oe:
 
-  # This repo's own layer: the rpi-ap distro, the rpi-ap-image image, its
-  # package groups and the access point configuration
+  # This repo's own layers. meta-rpi-ap-bsp: the rpi4-ap machine (board
+  # support). meta-ap: the rpi-ap distro, the rpi-ap-image image, its package
+  # groups and the access point configuration.
   this:
     layers:
+      meta-rpi-ap-bsp:
       meta-ap:
