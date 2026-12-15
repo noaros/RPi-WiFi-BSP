@@ -1,0 +1,16 @@
+# /etc/network/interfaces for the access point. Replaces poky's, whose
+# catch-all "auto /en*=eth" line and unused interfaces are left out.
+
+auto lo
+iface lo inet loopback
+
+# Wired: get an address by DHCP, as before
+auto eth0
+iface eth0 inet dhcp
+
+# Wi-Fi: the access point's own address. hostapd runs the access point;
+# busybox udhcpd hands out 192.168.4.10 to .50 (/etc/udhcpd.conf).
+auto wlan0
+iface wlan0 inet static
+	address 192.168.4.1
+	netmask 255.255.255.0

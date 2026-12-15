@@ -257,3 +257,44 @@ Plan: make the Pi a WPA2 access point that a phone can join and get an address f
 The Wi-Fi passphrase must not be committed. `hostapd.conf` gets it from a BitBake variable, `AP_PASSPHRASE`, which kas passes in from the environment (`env:` in `kas.yml`); the recipe stops the build with an error if it is not set or is shorter than WPA's 8 characters. It ends up only in the image and in `build/`, which git ignores, and the log will never print it.
 
 Done when: the image builds with no errors; at boot hostapd starts on `wlan0` with no errors and `iw reg get` shows `country US`; `iw dev wlan0 info` shows type `AP` on channel 6; a phone joins the network and gets an address in the DHCP range; and from the Pi, `iw dev wlan0 station dump` lists one station and pinging the phone's address succeeds (logged with the station's MAC address left out).
+
+#### Problems encountered
+
+None so far. The work on the Pi (flash, boot and the checks with a phone) is still to do, because nothing is connected yet.
+
+Commands, in the order run, and why:
+
+1. Checked meta-openembedded's scarthgap branch before choosing the AP stack: a shallow clone (`git clone --depth 1 -b scarthgap https://git.openembedded.org/meta-openembedded`) into a scratch folder outside the repo, then `find` for the recipes and `grep LAYERDEPENDS` on each layer's `conf/layer.conf`. `hostapd_2.10.bb` is in `meta-oe`, which depends only on `core`. `dnsmasq_2.90.bb` is in `meta-networking`, which needs `core meta-python openembedded-layer`. In poky, `grep UDHCPD poky/meta/recipes-core/busybox/busybox/defconfig` gives `CONFIG_UDHCPD=y`, and `busybox.inc` packages its init script as `busybox-udhcpd` (reading `/etc/udhcpd.conf`) but no config file. So DHCP comes from busybox, and only `meta-oe` is added.
+2. `git ls-remote https://git.openembedded.org/meta-openembedded refs/heads/scarthgap`: the branch head, `4cfdccb464215941c86909ed2539908d6e264adb`, which became the pin.
+3. Checked how the boot order puts these pieces together, in iteration 3's built root filesystem (`ls etc/rc5.d etc/rcS.d`) and the recipes: `networking` (ifupdown) starts at `S01` in runlevel 5, after `udev` (`S04` in `rcS`) has loaded the Wi-Fi driver. hostapd's and udhcpd's init scripts use update-rc.d's `defaults`, `S20`. So `wlan0` has its address before either starts, which udhcpd needs.
+4. Wrote the layer, `meta-ap/`:
+   - `conf/layer.conf`: collection `ap`, priority 10, compatible with `scarthgap`, depending on `core` and `openembedded-layer` (meta-oe).
+   - `recipes-connectivity/hostapd/`: `files/hostapd.conf` and `hostapd_%.bbappend`. The config: `wlan0` with the `nl80211` driver, SSID `RPi-WiFi-BSP`, `country_code=US` with `ieee80211d=1`, 2.4 GHz channel 6 with 802.11n and WMM, and WPA2-PSK with CCMP only. The bbappend adds a Python function after `do_install` (`do_install[postfuncs]`) that checks `AP_PASSPHRASE` is 8 to 63 printable ASCII characters (WPA2's rule) and stops the build otherwise. It then writes the config to `/etc/hostapd.conf` with the passphrase filled in and mode `0600`, so only root can read it. `do_install[vardeps] += "AP_PASSPHRASE"` makes a new passphrase rerun the task instead of reusing shared state.
+   - `recipes-core/init-ifupdown/`: `files/interfaces` and a bbappend that only adds its folder to `FILESEXTRAPATHS`, so this file replaces poky's. It keeps `lo` and `eth0` (DHCP) and adds `auto wlan0` with `192.168.4.1/24`. Poky's `auto /en*=eth` line and its unused interfaces are left out.
+   - `recipes-core/busybox/`: `files/udhcpd.conf` and a bbappend that installs it into the `busybox-udhcpd` package. Range `192.168.4.10` to `.50`, leases in `/var/run` (RAM), subnet mask and lease time only. No router or DNS option yet, since the Pi does not route anywhere.
+5. Edited `kas.yml`: a `meta-openembedded` repo pinned at step 2's commit with only `meta-oe`, a `this` repo (no URL: kas uses this repo) with the `meta-ap` layer, an `ap` block adding `hostapd busybox-udhcpd` to `IMAGE_INSTALL`, and `env: AP_PASSPHRASE: null`, so kas passes the variable from the environment to BitBake only when it is set. Added `meta-openembedded/` to `.gitignore`.
+6. Made a random 20-character passphrase in a file outside the repo, readable only by its owner, so it can never be committed:
+   ```
+   umask 077 && mkdir -p ~/.config/rpi-wifi-bsp
+   tr -dc 'A-Za-z0-9' < /dev/urandom | head -c 20 > ~/.config/rpi-wifi-bsp/ap-passphrase
+   ```
+   Every build command from here starts with `export AP_PASSPHRASE="$(cat ~/.config/rpi-wifi-bsp/ap-passphrase)"` and adds a bare `-e AP_PASSPHRASE` to `docker run`, so docker copies it from the environment and the value never appears on a command line (where `ps` would show it).
+7. Fetched the new layer with the iteration 1 `docker run ... checkout kas.yml` line. Result: 12 s, meta-openembedded checked out at `4cfdccb`.
+8. Checked BitBake sees everything, with the iteration 2 `docker run ... shell kas.yml -c` line (plus `-e AP_PASSPHRASE`) running:
+   ```
+   bitbake-layers show-layers
+   bitbake -e hostapd | grep -E "^AP_PASSPHRASE=" | awk '{print "AP_PASSPHRASE set, length", length($0)-length("AP_PASSPHRASE=\"\"")}'
+   bitbake -e core-image-minimal | grep -E "^IMAGE_INSTALL="
+   bitbake-layers show-appends | grep -A2 -E "^(hostapd|busybox|init-ifupdown)"
+   ```
+   The `awk` prints only the passphrase's length, never the value. Result (28 s): five layers loaded (`openembedded-layer` 5, `raspberrypi` 9, `core` 5, `yocto` 5, `ap` 10); `AP_PASSPHRASE set, length 20`; `IMAGE_INSTALL` has `hostapd busybox-udhcpd` along with iteration 3's packages; and all three bbappends apply (busybox's after poky's own `meta-poky` one).
+9. The build: the iteration 2 `docker run ... build kas.yml` line with `-e AP_PASSPHRASE`, output in `build/kas-build-5.log`. Result: 41 s, exit code 0, no warnings or errors; 67 of 3836 tasks run, the rest restored from shared state (82% match). The SD card image is 40 MB compressed (39 MB in iteration 3).
+10. Checked the built root filesystem (`build/tmp/work/raspberrypi4_64-poky-linux/core-image-minimal/1.0/rootfs`) before flashing:
+    - `usr/sbin/hostapd` and `hostapd_cli` are there, with the libraries hostapd needs, `libnl-3`, `libnl-genl-3`, `libssl` and `libcrypto`.
+    - `etc/hostapd.conf` has mode `-rw-------`. Its settings, printed with comments and the `wpa_passphrase` line filtered out, are the ones from step 4. A `grep -c` for the exact passphrase line counted 1, so the value was filled in.
+    - `etc/network/interfaces` is meta-ap's, and `etc/udhcpd.conf` is there.
+    - `ls etc/rc5.d`: `S01networking`, `S20busybox-udhcpd`, `S20hostapd`, so both start at boot, after networking.
+    - `grep -rl` for the passphrase over `meta-ap`, `kas.yml`, `README.md` and `.git`: no match, so it is in no file the repo holds.
+11. Checked the passphrase guard: the `shell kas.yml -c 'bitbake -c install hostapd'` line without `AP_PASSPHRASE`, output in `build/kas-nopass.log`. Result: exit code 1 with `ERROR: hostapd-2.10-r0 do_install: AP_PASSPHRASE must be set in the environment to 8 to 63 printable ASCII characters (see kas.yml)`.
+
+Still to do, once the Pi, serial adapter and SD card reader are connected: rebuild with the passphrase (to put step 11's failed `hostapd` task back from shared state), flash the image, record the boot over serial, then check the done-when with a phone.

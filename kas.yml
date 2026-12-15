@@ -49,6 +49,18 @@ local_conf_header:
   wifi: |
     LICENSE_FLAGS_ACCEPTED += "synaptics-killswitch"
     IMAGE_INSTALL:append = " kernel-module-brcmfmac kernel-module-brcmfmac-wcc linux-firmware-rpidistro-bcm43455 wireless-regdb-static iw"
+  # Access point (configured in meta-ap):
+  # - hostapd: runs the access point on wlan0
+  # - busybox-udhcpd: the init script for busybox's DHCP server, which hands
+  #   out addresses to clients
+  ap: |
+    IMAGE_INSTALL:append = " hostapd busybox-udhcpd"
+
+# The Wi-Fi passphrase is never committed. kas passes AP_PASSPHRASE from the
+# environment to BitBake, and the hostapd build stops with an error if it is
+# not set or is not 8 to 63 printable ASCII characters.
+env:
+  AP_PASSPHRASE: null
 
 repos:
   # Yocto base: BitBake, OpenEmbedded-Core, poky distro settings
@@ -65,3 +77,17 @@ repos:
     url: https://git.yoctoproject.org/meta-raspberrypi
     branch: scarthgap
     commit: 018d44467c4f09eb63f8ea5e86e85d755250cf89
+
+  # meta-oe for hostapd. Only that layer: meta-networking (dnsmasq) would
+  # also need meta-python.
+  meta-openembedded:
+    url: https://git.openembedded.org/meta-openembedded
+    branch: scarthgap
+    commit: 4cfdccb464215941c86909ed2539908d6e264adb
+    layers:
+      meta-oe:
+
+  # This repo's own layer: the access point configuration
+  this:
+    layers:
+      meta-ap:
