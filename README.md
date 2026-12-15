@@ -428,14 +428,14 @@ Done when: the image builds with no errors and no warnings; `bitbake -e` shows `
 
 #### Problems encountered
 
-Five problems, none of them in the new layers' behaviour: the image did on the Pi exactly what iteration 5's did. One was a BitBake default, one a gap in the plan, and three were on the bench (a forgotten serial reader, the wrong SD card, a missing option).
+Five problems, none of them in the new layers' behaviour: the image did on the Pi exactly what iteration 5's did. One was a BitBake default, one a gap in the plan, and three were on the bench (a forgotten serial reader, a badly seated SD card, a missing option).
 
 | # | Step | Symptom | Cause | Fix |
 |---|------|---------|-------|-----|
 | 1 | 3 | `DISTRO_FEATURES` had `pulseaudio` and `gobject-introspection-data`, although the distro sets it with `=` to a list without them | BitBake appends the `DISTRO_FEATURES_BACKFILL` list (`pulseaudio sysvinit gobject-introspection-data ldconfig`, in `bitbake.conf`) to every distro's features, unless the distro lists them in `DISTRO_FEATURES_BACKFILL_CONSIDERED` | `DISTRO_FEATURES_BACKFILL_CONSIDERED += "pulseaudio gobject-introspection-data"` in `rpi-ap.conf`, keeping `sysvinit` and `ldconfig` |
 | 2 | 9 | The first boot's serial log had pieces missing (`OSTAP Daemon:` for `Starting HOSTAP Daemon: ...`, a login banner cut off at `RPi Wi-Fi access po`), and later commands' output came back in fragments | Iteration 5's serial recorder (`cat /dev/ttyUSB0 > build/serial-5b.log`) had been left running. Two programs reading one serial port each get some of the bytes | Stopped the old `cat`, restarted this iteration's recorder and reran the checks, which then read cleanly. Before recording, check that nothing else has the port open (step 12), and stop the recorder at the end of each iteration |
 | 3 | 10 | `cat /etc/os-release`: `No such file or directory` | `core-image-minimal` never installed the `os-release` package (it was not in iteration 5's image either); the plan assumed it was there | Added `os-release` to `rpi-ap-image`'s `IMAGE_INSTALL`, rebuilt and reflashed (steps 13 to 15) |
-| 4 | 16 | After the reflash, nothing at all on the serial console, and no answer to Enter. Red LED on, green LED not flickering | A different SD card had gone into the Pi, not the one just written | Put the right card in. The green LED flickered and the Pi booted; as in iteration 2, a steady green LED means no card being read |
+| 4 | 16 | After the reflash, nothing at all on the serial console, and no answer to Enter. Red LED on, green LED not flickering | The SD card was not seated properly in the Pi's slot, so it could not be read | Reseat the card. The green LED flickered and the Pi booted; as in iteration 2, a steady green LED means no card being read |
 | 5 | 18 | `dumpleases`: `can't open '/var/lib/misc/udhcpd.leases'` | `udhcpd.conf` keeps leases in `/var/run/udhcpd.leases`, and `dumpleases` reads its own default path unless told otherwise | `dumpleases -f /var/run/udhcpd.leases`, as in iteration 4 |
 
 Commands, in the order run, and why:
@@ -463,7 +463,7 @@ Commands, in the order run, and why:
 13. Added `os-release` to `rpi-ap-image.bb`'s `IMAGE_INSTALL` (Problem 3) and rebuilt with the same build line, output in `build/kas-build-9.log`. Result: 21 s, exit code 0, no warnings or errors; 29 of 2721 tasks run. The manifest now differs from iteration 5's by `os-release` and the three package groups, and the root filesystem's `usr/lib/os-release` has `ID=rpi-ap`, `NAME="RPi Wi-Fi access point"`, `VERSION_ID=0.6`.
 14. `poweroff` over serial, until `reboot: Power down`, then the card to the laptop's reader.
 15. The second flash: `lsblk` showed the card as `/dev/sda` again, nothing mounted; the same `bmaptool` line, 5.4 s. Listing the processes with `/dev/ttyUSB0` open found only this iteration's recorder.
-16. Powered on: **Problem 4**. With the right card in, the Pi booted.
+16. Powered on: **Problem 4**. With the card reseated, the Pi booted.
 17. The second boot, with addresses left out of this log: the log is whole this time, `eth0: Link is Up - 1Gbps/Full`, `Starting HOSTAP Daemon: wlan0: interface state UNINITIALIZED->COUNTRY_UPDATE`, and the banner `RPi Wi-Fi access point 0.6 raspberrypi4-64 /dev/ttyS0`. Over serial:
     - `cat /etc/os-release`: `ID=rpi-ap`, `PRETTY_NAME="RPi Wi-Fi access point 0.6 (scarthgap)"`.
     - `iw dev wlan0 info`: `ssid RPi-WiFi-BSP`, `type AP`, channel 6; `ip_forward` is `1`; the `MASQUERADE` rule at 0 packets.
