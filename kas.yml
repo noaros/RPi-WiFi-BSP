@@ -8,62 +8,28 @@ header:
   version: 14
 
 machine: raspberrypi4-64
-distro: poky
-target: core-image-minimal
+# The distro, image and package groups are this repo's own, in meta-ap
+distro: rpi-ap
+target: rpi-ap-image
 
-# Downloads and shared state grow to tens of GB: keep them outside the
-# checkout, in yocto-cache/ two levels up from the build folder. That is next
-# to the checkout only when kas runs from the checkout with its default build
-# folder. With kas-container or KAS_BUILD_DIR, set DL_DIR and SSTATE_DIR in the
-# environment instead (they override these lines).
+# Only what belongs to this build, not to the product: where the caches are,
+# and the development-only root login. The product settings (serial console,
+# licence flags, packages) are in meta-ap's rpi-ap distro and rpi-ap-image.
 local_conf_header:
+  # Downloads and shared state grow to tens of GB: keep them outside the
+  # checkout, in yocto-cache/ two levels up from the build folder. That is
+  # next to the checkout only when kas runs from the checkout with its default
+  # build folder. With kas-container or KAS_BUILD_DIR, set DL_DIR and
+  # SSTATE_DIR in the environment instead (they override these lines).
   cache: |
     DL_DIR ?= "${TOPDIR}/../../yocto-cache/downloads"
     SSTATE_DIR ?= "${TOPDIR}/../../yocto-cache/sstate-cache"
-  # Serial console on GPIO 14 (TX) and 15 (RX), 115200 baud: watch the boot and
-  # log in without a monitor or network. meta-raspberrypi then adds
-  # enable_uart=1 to config.txt and a getty on the UART.
-  uart: |
-    ENABLE_UART = "1"
   # Development only: root logs in with no password. kas writes its own
   # local.conf, without poky's sample defaults, so without this root is locked
   # and nobody can log in. Replace with a real password before the Pi is used
   # as an access point.
   login: |
     EXTRA_IMAGE_FEATURES += "allow-empty-password empty-root-password allow-root-login"
-  # Onboard Wi-Fi (Cypress CYW43455, brcmfmac driver). core-image-minimal
-  # installs neither kernel modules nor firmware, and the driver is a module.
-  # - kernel-module-brcmfmac: the driver; pulls in cfg80211 and brcmutil
-  # - kernel-module-brcmfmac-wcc: the driver's code for this chip's vendor.
-  #   brcmfmac loads it by name at runtime, so nothing pulls it in for us:
-  #   without it, brcmf_fwvid_request_module: mod=wcc: failed, and no wlan0
-  # - linux-firmware-rpidistro-bcm43455: the chip's firmware and the Pi's
-  #   brcmfmac settings (the firmware Raspberry Pi OS ships)
-  # - wireless-regdb-static: which channels and power levels are allowed
-  # - iw: inspect and test the interface
-  # The firmware recipe is gated by the synaptics-killswitch licence flag. The
-  # CYW43455 files are under the Cypress licence (binary redistribution, for
-  # use with Cypress chips only); the Synaptics licence the flag names covers
-  # other chips' files, which this package does not install. See
-  # meta-raspberrypi/docs/ipcompliance.md.
-  wifi: |
-    LICENSE_FLAGS_ACCEPTED += "synaptics-killswitch"
-    IMAGE_INSTALL:append = " kernel-module-brcmfmac kernel-module-brcmfmac-wcc linux-firmware-rpidistro-bcm43455 wireless-regdb-static iw"
-  # Access point (configured in meta-ap):
-  # - hostapd: runs the access point on wlan0
-  # - busybox-udhcpd: the init script for busybox's DHCP server, which hands
-  #   out addresses to clients
-  ap: |
-    IMAGE_INSTALL:append = " hostapd busybox-udhcpd"
-  # NAT from the access point to eth0 (rules in meta-ap's interfaces file):
-  # - iptables: sets the rules (poky's recipe ships only a systemd unit for
-  #   them, and this image uses sysvinit)
-  # - the kernel modules the rules need, listed because core-image-minimal
-  #   installs no modules and iptables' own recommendations miss some on
-  #   kernel 6.6: MASQUERADE is xt_MASQUERADE (not ipt_MASQUERADE), and the
-  #   "-m conntrack" match is xt_conntrack
-  nat: |
-    IMAGE_INSTALL:append = " iptables kernel-module-iptable-nat kernel-module-iptable-filter kernel-module-xt-masquerade kernel-module-xt-conntrack"
 
 # The Wi-Fi passphrase is never committed. kas passes AP_PASSPHRASE from the
 # environment to BitBake, and the hostapd build stops with an error if it is
@@ -96,7 +62,8 @@ repos:
     layers:
       meta-oe:
 
-  # This repo's own layer: the access point configuration
+  # This repo's own layer: the rpi-ap distro, the rpi-ap-image image, its
+  # package groups and the access point configuration
   this:
     layers:
       meta-ap:
