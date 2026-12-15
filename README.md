@@ -345,3 +345,17 @@ Found in this iteration, for later ones:
 - udhcpd writes its lease file only every 2 hours: a dashboard listing clients needs a lower `auto_time` or `SIGUSR1` first.
 - The phone reports no internet: there is no router or DNS option, and no NAT to `eth0`. That is the next step for the access point itself.
 - From earlier iterations, unchanged: the CMA reservation, the wrong clock, and root with an empty password (which matters more now that the Pi is on a network, though no login service such as SSH listens on it yet).
+
+### 5. Route clients to the internet
+
+Started Dec 15, 2026
+
+Plan: give the access point's clients internet through the Pi's Ethernet port, so a phone on `RPi-WiFi-BSP` stops reporting "no internet". The Pi's `eth0` goes by cable to the home router and keeps getting its address by DHCP, as now. No dashboard yet. Four pieces:
+- **NAT with iptables.** The kernel already builds what is needed as modules (`CONFIG_NF_NAT`, `CONFIG_IP_NF_NAT`, `CONFIG_IP_NF_TARGET_MASQUERADE`, `CONFIG_NF_CONNTRACK`, all `=m`), and `iptables_1.8.10` is in poky, so no new layer. nftables is left out: on scarthgap it is in `meta-networking`, which also needs `meta-python`. Add `iptables` to the image, and list the netfilter kernel modules explicitly if iptables' `RRECOMMENDS` does not pull them all in (`core-image-minimal` installs no modules by itself, as iteration 3 found).
+- **Turn on forwarding and add the rules at boot.** poky's iptables recipe ships only a systemd unit, and this image uses sysvinit, so meta-ap does it: `up` lines on `wlan0` in its `interfaces` file set `net.ipv4.ip_forward=1` and add one `MASQUERADE` rule for traffic leaving `eth0` from `192.168.4.0/24`, plus `FORWARD` rules that accept `wlan0` to `eth0` and only established replies back.
+- **Router and DNS for clients.** `udhcpd.conf` gets `option router 192.168.4.1` and `option dns` pointing at public resolvers (`1.1.1.1` and `9.9.9.9`). A DNS forwarder on the Pi (dnsmasq) is left for later, with the `meta-networking` decision.
+- **An easier Wi-Fi passphrase.** Replace the random 20-character one in `~/.config/rpi-wifi-bsp/ap-passphrase` with an easy-to-type one before the build. It stays outside the repo and out of this log, as before.
+
+Before flashing, check that the home network's subnet is not also `192.168.4.0/24`, which would clash with `wlan0` (logged as "different" or "the same", not the subnet itself).
+
+Done when: the image builds with no errors; at boot `eth0` gets an address by DHCP and `wlan0` still comes up as the access point; `cat /proc/sys/net/ipv4/ip_forward` is `1`; `iptables -t nat -L POSTROUTING -v -n` shows the `MASQUERADE` rule; a phone joins with the new passphrase, gets an address with the Pi as its router, no longer reports "no internet" and loads a web page; and the rule's packet counter has gone up. Nothing that identifies the home network (its addresses, the router's) goes in the log.
