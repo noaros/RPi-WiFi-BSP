@@ -348,7 +348,7 @@ Found in this iteration, for later ones:
 
 ### 5. Route clients to the internet
 
-Started Dec 15, 2026
+Started and done Dec 15, 2026
 
 Plan: give the access point's clients internet through the Pi's Ethernet port, so a phone on `RPi-WiFi-BSP` stops reporting "no internet". The Pi's `eth0` goes by cable to the home router and keeps getting its address by DHCP, as now. No dashboard yet. Four pieces:
 - **NAT with iptables.** The kernel already builds what is needed as modules (`CONFIG_NF_NAT`, `CONFIG_IP_NF_NAT`, `CONFIG_IP_NF_TARGET_MASQUERADE`, `CONFIG_NF_CONNTRACK`, all `=m`), and `iptables_1.8.10` is in poky, so no new layer. nftables is left out: on scarthgap it is in `meta-networking`, which also needs `meta-python`. Add `iptables` to the image, and list the netfilter kernel modules explicitly if iptables' `RRECOMMENDS` does not pull them all in (`core-image-minimal` installs no modules by itself, as iteration 3 found).
@@ -359,3 +359,55 @@ Plan: give the access point's clients internet through the Pi's Ethernet port, s
 Before flashing, check that the home network's subnet is not also `192.168.4.0/24`, which would clash with `wlan0` (logged as "different" or "the same", not the subnet itself).
 
 Done when: the image builds with no errors; at boot `eth0` gets an address by DHCP and `wlan0` still comes up as the access point; `cat /proc/sys/net/ipv4/ip_forward` is `1`; `iptables -t nat -L POSTROUTING -v -n` shows the `MASQUERADE` rule; a phone joins with the new passphrase, gets an address with the Pi as its router, no longer reports "no internet" and loads a web page; and the rule's packet counter has gone up. Nothing that identifies the home network (its addresses, the router's) goes in the log.
+
+#### Problems encountered
+
+Two problems, neither in the image: one with the USB connections on the laptop, one with a BusyBox command option. The NAT worked on its first boot.
+
+| # | Step | Symptom | Cause | Fix |
+|---|------|---------|-------|-----|
+| 1 | 9 | Starting the serial recording failed at once with `stty: /dev/ttyUSB0: No such file or directory`, although the port had been there before the flash | The serial adapter's USB connection to the laptop had dropped while the SD card was moved; `lsusb` showed no FTDI device and the kernel logged none. A switched USB extension on the card reader added to the confusion: power-cycling it reconnected the reader, not the adapter | Reconnect the adapter, then check with `ls /dev/ttyUSB*` (and the kernel log's `FTDI USB Serial Device converter now attached to ttyUSB0`) before starting the recording |
+| 2 | 15 | `iptables -L FORWARD -v -n \| head -1`: `head: invalid option -- '1'` | BusyBox `head` does not take the old `-NUMBER` form | `head -n 1` |
+
+Commands, in the order run, and why:
+
+1. Checked what NAT needs from the kernel, in iteration 4's kernel build (`grep` on its `.config`): `CONFIG_NF_CONNTRACK`, `CONFIG_NF_NAT`, `CONFIG_IP_NF_IPTABLES`, `CONFIG_IP_NF_NAT`, `CONFIG_IP_NF_FILTER`, `CONFIG_IP_NF_TARGET_MASQUERADE` and `CONFIG_NETFILTER_XT_MATCH_CONNTRACK` are all `=m`, so nothing to change in the kernel, only modules to install. `find poky meta-openembedded/meta-oe -name 'iptables*.bb' -o -name 'nftables*.bb'`: only `poky/meta/recipes-extended/iptables/iptables_1.8.10.bb`; nftables is in `meta-networking`, which is not used (iteration 4).
+2. Read the iptables recipe's packaging. It installs only a systemd unit to load rules at boot, which this sysvinit image does not run. Its `RRECOMMENDS` lists kernel modules, but two of the names do not exist in kernel 6.6 (`kernel-module-ipt-masquerade`, `kernel-module-nf-conntrack-ipv4`), and `xt_conntrack`, which the "replies only" rule needs, is not listed. Listing the kernel's module packages (`find` for `kernel-module-*` under `packages-split` in the kernel's work folder) gave the real names: `kernel-module-xt-masquerade` (in 6.6, MASQUERADE is `xt_MASQUERADE`) and `kernel-module-xt-conntrack`.
+3. Edited meta-ap:
+   - `recipes-core/init-ifupdown/files/interfaces`: `up` lines on `wlan0` write `1` to `/proc/sys/net/ipv4/ip_forward`, set the `FORWARD` policy to `DROP`, accept `wlan0` to `eth0`, accept `eth0` to `wlan0` only for `ESTABLISHED,RELATED` connections (replies), and add `-t nat -A POSTROUTING -s 192.168.4.0/24 -o eth0 -j MASQUERADE`, which rewrites clients' source address to the Pi's on `eth0`. Matching `down` lines remove them. They run when `networking` brings up `wlan0` at boot, so they need no init script of their own.
+   - `recipes-core/busybox/files/udhcpd.conf`: `option router 192.168.4.1` and `option dns 1.1.1.1 9.9.9.9`. No DNS server runs on the Pi, so clients use public resolvers directly.
+4. Edited `kas.yml`: a `nat` block adding `iptables kernel-module-iptable-nat kernel-module-iptable-filter kernel-module-xt-masquerade kernel-module-xt-conntrack` to `IMAGE_INSTALL`.
+5. Replaced the Wi-Fi passphrase in `~/.config/rpi-wifi-bsp/ap-passphrase` with a shorter, easy-to-type one (`printf '%s' '...' > ~/.config/rpi-wifi-bsp/ap-passphrase`, no newline, as before). The file keeps its `-rw-------` mode. The value is not in this log or any file in the repo.
+6. Checked BitBake sees the changes, the iteration 4 `docker run ... shell kas.yml -c` line with `-e AP_PASSPHRASE`, running `bitbake -e core-image-minimal | grep -E "^IMAGE_INSTALL="` and iteration 4's length-only `AP_PASSPHRASE` check. Result (27 s): `IMAGE_INSTALL` has the five new packages, and `AP_PASSPHRASE set, length 9`.
+7. The build: the iteration 4 build line, output in `build/kas-build-7.log`. Result: 51 s, exit code 0, no warnings or errors; 56 of 3836 tasks run, the rest restored from shared state (84% match). The SD card image is 41 MB compressed (40 MB in iteration 4).
+8. Checked the built root filesystem before flashing:
+   - `usr/sbin/iptables` links to `xtables-legacy-multi` (the legacy backend, since iptables is built without `libnftnl`), and `usr/lib/xtables` has `libxt_MASQUERADE.so`, `libxt_conntrack.so` and `libxt_standard.so`.
+   - `lib/modules` has `iptable_nat`, `iptable_filter`, `ip_tables`, `x_tables`, `xt_MASQUERADE`, `xt_conntrack`, `nf_nat`, `nf_conntrack`, `nf_defrag_ipv4` and `nf_defrag_ipv6`. Every module that `modules.dep` lists as a dependency of the first four is there.
+   - `etc/network/interfaces` has the `up`/`down` lines, `etc/udhcpd.conf` the `router` and `dns` options.
+   - `etc/hostapd.conf` still has mode `-rw-------`, and a `grep -c` for the new passphrase line counted 1. A `grep -rl` for it over `meta-ap`, `kas.yml`, `README.md` and `.git` found nothing.
+   - On the laptop, a check that the home network does not use `192.168.4.0/24`, printing only "the same" or "different": different, so `wlan0`'s subnet does not clash with `eth0`'s.
+9. The flash, with the card in the laptop's reader: `lsblk` showed it as `/dev/sda` again (29.7 GiB, removable, iteration 4's two partitions, nothing mounted), written with the iteration 4 `sudo bmaptool copy ...` line. Result: 96.6 MiB in 5.4 s. Starting the serial recording then failed: **Problem 1**.
+10. With the adapter reconnected, recorded the serial port as in iteration 4 (`stty` then `cat /dev/ttyUSB0 > build/serial-5.log`) and powered on, with no Ethernet cable yet. The boot reached the login prompt with no error from the `up` lines; `eth0` had no link, so `udhcpc` went to the background as in iteration 4.
+11. Logged in over serial (commands sent with `printf '...\r' > /dev/ttyUSB0`, as before) and checked the NAT setup before any client:
+    - `cat /proc/sys/net/ipv4/ip_forward`: `1`.
+    - `iptables -S`: `-P FORWARD DROP`, `-A FORWARD -i wlan0 -o eth0 -j ACCEPT`, `-A FORWARD -i eth0 -o wlan0 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT`.
+    - `iptables -t nat -L POSTROUTING -v -n`: the `MASQUERADE` rule for `192.168.4.0/24` out of `eth0`, at 0 packets.
+    - `lsmod`: `iptable_nat`, `xt_MASQUERADE`, `nf_nat`, `xt_conntrack`, `nf_conntrack`, `nf_defrag_ipv6`, `nf_defrag_ipv4`, `iptable_filter`, `ip_tables`, `x_tables`, all loaded on demand by the `iptables` commands.
+    - `ps`: `hostapd` and `udhcpd` running; `iw dev wlan0 info`: `ssid RPi-WiFi-BSP`, `type AP`, channel 6.
+12. Shut the Pi down over serial (`poweroff`, until `reboot: Power down`) so the laptop and Pi could be moved next to the router, then stopped the recording. Reconnected the serial adapter straight to the laptop, connected the Pi's Ethernet port to the router, started a new recording (`build/serial-5b.log`) and powered on.
+13. The boot, with addresses left out of this log: `eth0: Link is Up - 1Gbps/Full`, then `udhcpc: lease of ... obtained ..., lease time 7200`, and the rest as in step 10.
+14. Checked the Pi's own internet over serial: `ip -4 -o addr show eth0 | grep -c inet`: `1`; `ping -c 3 1.1.1.1`: `3 packets transmitted, 3 packets received, 0% packet loss`, round trip 9.3 / 14.5 / 24.9 ms; `nslookup example.com 1.1.1.1` answered.
+15. Joined `RPi-WiFi-BSP` from the phone with the new passphrase (after forgetting the network, which had the old one saved). The phone no longer reported "no internet" and loaded a web page. Then, from the Pi:
+    - `iw dev wlan0 station dump | grep -cE "^Station"`: `1`.
+    - `killall -USR1 udhcpd` and `dumpleases` (as in iteration 4): the phone has `192.168.4.10`.
+    - `iptables -t nat -L POSTROUTING -v -n`: `MASQUERADE` at 120 packets (46715 bytes). The NAT table sees only the first packet of each connection, so this counts connections, not traffic.
+    - `iptables -L FORWARD -v -n`: 4625 packets (759K) forwarded `wlan0` to `eth0` and 8397 packets (8546K) of replies `eth0` to `wlan0`. Reading the policy line hit **Problem 2**; with `head -n 1`: `policy DROP 0 packets`, so nothing forwarded was refused.
+16. `netstat -ltnu` on the Pi, since it is now on the home network with a root login that has no password: no TCP port listening, and only UDP port 67 (udhcpd). Nothing on the network can log in.
+
+Result: the image builds with no errors; at boot `eth0` gets an address by DHCP and `wlan0` comes up as the access point; `ip_forward` is `1` and the `MASQUERADE` rule is in place; a phone joined with the new passphrase, got `192.168.4.10` with the Pi as its router, stopped reporting "no internet" and loaded a web page; and the rule's counters went up from 0. Nothing identifying the home network is in this log.
+
+Found in this iteration, for later ones:
+- Clients use public DNS resolvers directly. A DNS forwarder on the Pi (dnsmasq, which would also replace udhcpd) would let them use the home network's DNS, and would let the dashboard show the names clients look up; it needs `meta-networking` and `meta-python`.
+- The `down` lines do not put the `FORWARD` policy back to `ACCEPT`. That is harmless for now, since nothing else forwards.
+- Clients get IPv4 only: no IPv6 address or route is offered on `wlan0`.
+- From earlier iterations, unchanged: brcmfmac's power save (the slow pings of iteration 4), udhcpd's 2-hour lease file writes, the CMA reservation, the wrong clock, and root with an empty password (step 16 found no login service listening, so it is not reachable from the network yet).

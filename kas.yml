@@ -55,6 +55,15 @@ local_conf_header:
   #   out addresses to clients
   ap: |
     IMAGE_INSTALL:append = " hostapd busybox-udhcpd"
+  # NAT from the access point to eth0 (rules in meta-ap's interfaces file):
+  # - iptables: sets the rules (poky's recipe ships only a systemd unit for
+  #   them, and this image uses sysvinit)
+  # - the kernel modules the rules need, listed because core-image-minimal
+  #   installs no modules and iptables' own recommendations miss some on
+  #   kernel 6.6: MASQUERADE is xt_MASQUERADE (not ipt_MASQUERADE), and the
+  #   "-m conntrack" match is xt_conntrack
+  nat: |
+    IMAGE_INSTALL:append = " iptables kernel-module-iptable-nat kernel-module-iptable-filter kernel-module-xt-masquerade kernel-module-xt-conntrack"
 
 # The Wi-Fi passphrase is never committed. kas passes AP_PASSPHRASE from the
 # environment to BitBake, and the hostapd build stops with an error if it is

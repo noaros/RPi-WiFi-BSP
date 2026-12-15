@@ -10,7 +10,19 @@ iface eth0 inet dhcp
 
 # Wi-Fi: the access point's own address. hostapd runs the access point;
 # busybox udhcpd hands out 192.168.4.10 to .50 (/etc/udhcpd.conf).
+# Clients reach the internet through eth0: the Pi forwards their packets and
+# rewrites their source address to its own on eth0 (NAT, "MASQUERADE").
+# Forwarding is allowed only from wlan0 out to eth0 and for replies back.
 auto wlan0
 iface wlan0 inet static
 	address 192.168.4.1
 	netmask 255.255.255.0
+	up echo 1 > /proc/sys/net/ipv4/ip_forward
+	up iptables -P FORWARD DROP
+	up iptables -A FORWARD -i wlan0 -o eth0 -j ACCEPT
+	up iptables -A FORWARD -i eth0 -o wlan0 -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+	up iptables -t nat -A POSTROUTING -s 192.168.4.0/24 -o eth0 -j MASQUERADE
+	down iptables -t nat -D POSTROUTING -s 192.168.4.0/24 -o eth0 -j MASQUERADE
+	down iptables -D FORWARD -i eth0 -o wlan0 -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+	down iptables -D FORWARD -i wlan0 -o eth0 -j ACCEPT
+	down echo 0 > /proc/sys/net/ipv4/ip_forward
