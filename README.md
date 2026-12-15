@@ -2,9 +2,7 @@
 
 ## Goal
 
-Build a custom embedded Linux image (board support package) for the Raspberry Pi 4 with Yocto. The Pi boots straight into a Wi-Fi access point that routes its clients to the internet over Ethernet. From there the project goes deeper in two directions:
-- **The BSP:** its own distro, image and layer instead of Poky's defaults, hardened for use (no empty root password, correct clock), with A/B over-the-air updates.
-- **The Wi-Fi:** throughput measured and tuned (power save, band, channel width), 5 GHz and WPA3, and monitoring of clients, signal strength and channel usage read from the kernel's Wi-Fi interface (nl80211), shown on a simple status page.
+Build a custom embedded Linux image (board support package) for the Raspberry Pi 4 with Yocto. The Pi boots straight into a Wi-Fi access point that routes its clients to the internet over Ethernet. The image is laid out as a product BSP, with its own distro, image recipe and package groups in its own layer. The access point's Wi-Fi throughput is measured and tuned (power save, band, channel width), with the results recorded.
 
 ## Log
 
