@@ -2,7 +2,9 @@
 
 ## Goal
 
-Build a custom embedded Linux image (board support package) for the Raspberry Pi with Buildroot or Yocto. The Pi boots straight into a Wi-Fi access point that also monitors the network, showing connected clients, signal strength, channel usage and throughput on a small web dashboard.
+Build a custom embedded Linux image (board support package) for the Raspberry Pi 4 with Yocto. The Pi boots straight into a Wi-Fi access point that routes its clients to the internet over Ethernet. From there the project goes deeper in two directions:
+- **The BSP:** its own distro, image and layer instead of Poky's defaults, hardened for use (no empty root password, correct clock), with A/B over-the-air updates.
+- **The Wi-Fi:** throughput measured and tuned (power save, band, channel width), 5 GHz and WPA3, and monitoring of clients, signal strength and channel usage read from the kernel's Wi-Fi interface (nl80211), shown on a simple status page.
 
 ## Log
 
@@ -412,17 +414,16 @@ Found in this iteration, for later ones:
 - Clients get IPv4 only: no IPv6 address or route is offered on `wlan0`.
 - From earlier iterations, unchanged: brcmfmac's power save (the slow pings of iteration 4), udhcpd's 2-hour lease file writes, the CMA reservation, the wrong clock, and root with an empty password (step 16 found no login service listening, so it is not reachable from the network yet).
 
-### 6. Show connected clients on a web page
+### 6. Give the image its own distro, image recipe and package groups
 
 Started Dec 15, 2026
 
-Plan: the first piece of the dashboard. A page served by the Pi lists the clients joined to `RPi-WiFi-BSP`, with each one's signal strength, connected time and bytes sent and received, refreshed every few seconds. Channel usage and throughput graphs come later. Three pieces:
-- **A web server: busybox `httpd`.** poky's busybox already packages an init script for it (`busybox-httpd`, serving `/srv/www`), but its defconfig leaves `CONFIG_HTTPD` off. A config fragment in meta-ap's busybox bbappend turns on `CONFIG_HTTPD` and `CONFIG_FEATURE_HTTPD_CGI`; nothing new to build or add as a layer (lighttpd or a Go or Python service can come later if the dashboard outgrows it). The init script's default listens on every address; meta-ap changes it to `-p 192.168.4.1:80 -u nobody`, so the page is reachable only from the access point side, not from the home network on `eth0` (where root still has an empty password), and the CGI script does not run as root.
-- **A CGI script, `/srv/www/cgi-bin/clients`**, in shell. It reads `iw dev wlan0 station dump` (nl80211 lets users other than root read it; to check on the Pi) and prints one JSON object per station: MAC address, signal (dBm), connected time, rx and tx bytes and tx bitrate. Each station's IP address comes from `ip neigh show dev wlan0`, not udhcpd's lease file, which is written only every 2 hours and needs root to signal.
-- **A static page, `/srv/www/index.html`**, with a few lines of plain JavaScript that fetch `/cgi-bin/clients` every 2 seconds and fill a table. No libraries.
+Plan: move what the image is out of `kas.yml` and into meta-ap, the way a product BSP is laid out, and trim what the distro builds for. Today `kas.yml` builds Poky's `core-image-minimal` with Poky's distro settings and adds everything else with `IMAGE_INSTALL:append` lines in `local_conf_header`. Nothing the image does should change: the same access point, NAT and packages, checked against iteration 5. Four pieces:
+- **A distro, `meta-ap/conf/distro/rpi-ap.conf`.** It starts from `poky.conf` (`require`) and sets its own `DISTRO`, `DISTRO_NAME` and `DISTRO_VERSION`. It trims `DISTRO_FEATURES` to what an access point needs: keeps `acl ext2 ipv4 ipv6 pci seccomp usbhost vfat wifi xattr` (`usbhost` for a USB Wi-Fi adapter later) and drops `alsa bluetooth debuginfod nfs nfc pcmcia usbgadget zeroconf 3g x11` plus Poky's `opengl ptest multiarch wayland vulkan`. It also takes the settings that belong to the product rather than to one build: `ENABLE_UART` and the `synaptics-killswitch` licence flag. Init stays sysvinit.
+- **Package groups, `meta-ap/recipes-core/packagegroups/packagegroup-rpi-ap.bb`**: `packagegroup-rpi-ap-wifi` (the driver modules, firmware, regulatory database, `iw`), `-ap` (hostapd, udhcpd) and `-nat` (iptables and its kernel modules), with the comments that explain each package moved over from `kas.yml`.
+- **An image recipe, `meta-ap/recipes-core/images/rpi-ap-image.bb`**: `inherit core-image`, with `packagegroup-core-boot` and the three package groups. `kas.yml` then sets `distro: rpi-ap` and `target: rpi-ap-image`.
+- **`kas.yml` keeps only what is local to a build:** the download and shared-state paths, the development-only empty root password (still to be replaced, in a later iteration) and `AP_PASSPHRASE`.
 
-All three go in a new recipe, `meta-ap/recipes-ap/ap-dashboard/ap-dashboard.bb`, which installs the page and the script and depends on `busybox-httpd` and `iw`; `kas.yml` adds `ap-dashboard` to the image.
+A different `DISTRO_FEATURES` changes the configuration of many recipes, so most of the shared state from earlier builds will not match and the build will take much longer than iteration 5's 51 s. The serial console, `ENABLE_UART` and the boot partition contents must not change.
 
-The page shows clients' MAC addresses, so screenshots and output in this log leave them out (or show them masked), as in iteration 4.
-
-Done when: the image builds with no errors; at boot `httpd` is running as `nobody` and `netstat -ltn` shows port 80 on `192.168.4.1` only; from the phone joined to `RPi-WiFi-BSP`, `http://192.168.4.1/cgi-bin/clients` returns JSON with one station, and `http://192.168.4.1/` shows a table with one row whose signal matches `iw dev wlan0 station dump` on the Pi and whose byte counts go up while the phone loads a web page; a second device joining adds a second row (if one is at hand); and from the laptop on the home network, port 80 on the Pi's `eth0` address is refused (logged as "refused", without the address).
+Done when: the image builds with no errors and no warnings; `bitbake -e` shows `DISTRO=rpi-ap` and `DISTRO_FEATURES` without the dropped features; the new image's package manifest, compared with iteration 5's (`core-image-minimal`, 152 lines), has the same packages, with every difference explained in the log; `kas.yml` has no `IMAGE_INSTALL` lines left; and on the Pi `/etc/os-release` shows the new distro name, and iteration 5's checks still pass: hostapd on channel 6, the `MASQUERADE` rule in place, and the phone joins, gets an address and loads a web page.
