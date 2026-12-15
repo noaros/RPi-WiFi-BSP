@@ -247,7 +247,7 @@ Found in this iteration, for later ones:
 
 ### 4. Broadcast an access point
 
-Started Dec 15, 2026
+Started and done Dec 15, 2026
 
 Plan: make the Pi a WPA2 access point that a phone can join and get an address from. No routing to Ethernet and no dashboard yet. Three pieces:
 - **hostapd** runs the access point. It is in meta-openembedded's `meta-oe` layer (`hostapd_2.10`), so add meta-openembedded to `kas.yml`, pinned to a scarthgap commit, with only `meta-oe` enabled. dnsmasq is not used yet: its layer, `meta-networking`, also needs `meta-python`, and busybox's `udhcpd` does the DHCP job with nothing extra (poky's busybox already has `CONFIG_UDHCPD=y`).
@@ -260,7 +260,12 @@ Done when: the image builds with no errors; at boot hostapd starts on `wlan0` wi
 
 #### Problems encountered
 
-None so far. The work on the Pi (flash, boot and the checks with a phone) is still to do, because nothing is connected yet.
+Two problems, both small, and both in how the checks were run rather than in the image. The image worked on its first boot.
+
+| # | Step | Symptom | Cause | Fix |
+|---|------|---------|-------|-----|
+| 1 | 15 | Waiting for the login prompt with `tail -f build/serial-4.log \| grep -m1 'login:'` timed out after 90 s, although the prompt had arrived | The prompt `raspberrypi4-64 login: ` has no newline after it, and `grep` matches only whole lines | Read the log itself instead of waiting for a line; the prompt was there |
+| 2 | 18 | `dumpleases -f /var/run/udhcpd.leases`: `can't open ... No such file or directory`, with a phone connected, so no address to ping | busybox `udhcpd` keeps leases in memory and writes the file only every `auto_time` seconds (7200 by default) or on `SIGUSR1` | `killall -USR1 udhcpd` to write it now. Setting `auto_time` lower in `udhcpd.conf` is left for the dashboard iteration, which will read the leases |
 
 Commands, in the order run, and why:
 
@@ -297,4 +302,46 @@ Commands, in the order run, and why:
     - `grep -rl` for the passphrase over `meta-ap`, `kas.yml`, `README.md` and `.git`: no match, so it is in no file the repo holds.
 11. Checked the passphrase guard: the `shell kas.yml -c 'bitbake -c install hostapd'` line without `AP_PASSPHRASE`, output in `build/kas-nopass.log`. Result: exit code 1 with `ERROR: hostapd-2.10-r0 do_install: AP_PASSPHRASE must be set in the environment to 8 to 63 printable ASCII characters (see kas.yml)`.
 
-Still to do, once the Pi, serial adapter and SD card reader are connected: rebuild with the passphrase (to put step 11's failed `hostapd` task back from shared state), flash the image, record the boot over serial, then check the done-when with a phone.
+12. The flash, with the Pi, serial adapter and SD card reader connected. Rebuilt first, the same build line (output in `build/kas-build-6.log`): all 3836 tasks restored from shared state, so step 11's failed `hostapd` task left nothing behind. `lsblk -o NAME,SIZE,MODEL,TRAN,RM,MOUNTPOINTS`: the card is `/dev/sda` again (29.7 GiB, removable, iteration 3's two partitions, nothing mounted). Wrote it as before:
+    ```
+    sudo bmaptool copy build/tmp/deploy/images/raspberrypi4-64/core-image-minimal-raspberrypi4-64.rootfs.wic.bz2 /dev/sda
+    ```
+    Result: 95.1 MiB of 224.4 MiB written in 5.2 s.
+13. Recorded the serial port as in iteration 3 step 7 (`stty` then `cat /dev/ttyUSB0 > build/serial-4.log`), then powered on.
+14. The boot, from `Configuring network interfaces` on:
+    ```
+    udhcpc: no lease, forking to background
+    brcmfmac: brcmf_cfg80211_set_power_mgmt: power save enabled
+    done.
+    starting Busybox UDHCP Server: udhcpd... done.
+    Starting HOSTAP Daemon: wlan0: interface state UNINITIALIZED->COUNTRY_UPDATE
+    hostapd.
+    ```
+    The firmware loaded as in iteration 3, before networking started, so `wlan0` was there in time for its address. `udhcpc` waits about 10 s for a DHCP answer on `eth0`, which has no cable, then goes to the background. iteration 3's `ip: SIOCGIFFLAGS: No such device` is gone, so it did come from poky's `auto /en*=eth` line, which meta-ap's `interfaces` leaves out. The green LED stays off once booted: it shows SD card activity, not power.
+15. Waited for the login prompt. **Problem 1:** the wait timed out although the prompt was there.
+16. Logged in as `root` over serial (commands sent with `printf '...\r' > /dev/ttyUSB0`, as in iteration 3) and checked the access point:
+    - `ps | grep -E "hostapd|udhcpd"`: `/usr/sbin/udhcpd /etc/udhcpd.conf` and `/usr/sbin/hostapd /etc/hostapd.conf -B` both running.
+    - `iw reg get`: `global` is `country US: DFS-FCC` (iteration 3 had `country 00`). `phy#0` still shows `country 99: DFS-UNSET`: brcmfmac leaves channel rules to the chip's firmware, which keeps its own table. Channel 6 is allowed under both.
+    - `iw dev wlan0 info`: `ssid RPi-WiFi-BSP`, `type AP`, `channel 6 (2437 MHz), width: 20 MHz`.
+    - `ip addr show wlan0`: `inet 192.168.4.1/24`, state `UP,LOWER_UP`.
+    - `hostapd_cli status`: `state=ENABLED`, `channel=6`, `freq=2437`, `num_sta[0]=0`.
+17. Joined `RPi-WiFi-BSP` from a phone with the passphrase. Then, from the Pi, printing counts and fields only, so no MAC address reaches the log:
+    - `iw dev wlan0 station dump | grep -cE "^Station"`: `1`.
+    - `iw dev wlan0 station dump | grep -E "signal:|tx bitrate|rx bitrate|connected time|authorized|WMM"`: `authorized: yes` (the WPA2 handshake finished), `WMM/WME: yes`, `rx bitrate: 65.0 MBit/s` (802.11n's top single-stream 20 MHz rate), `tx bitrate: 1.0 MBit/s`, `connected time: 52 seconds`. brcmfmac reports no signal strength here.
+    - `hostapd_cli all_sta | grep -cE "^([0-9a-f]{2}:){5}"`: `1`, so hostapd lists the same station.
+18. Found the phone's address from udhcpd's leases. **Problem 2:** `dumpleases` found no lease file. Then:
+    ```
+    killall -USR1 udhcpd
+    IP=$(dumpleases -f /var/run/udhcpd.leases | awk "NR>1{print \$2}")
+    ping -c 4 $IP | tail -2
+    ```
+    Result: `leases=1 ip=192.168.4.10`, the first address in the range, and `4 packets transmitted, 4 packets received, 0% packet loss`, round trip 24.7 / 71.6 / 114.8 ms (min / avg / max).
+
+Result: the image builds with no errors; at boot hostapd starts on `wlan0` with no errors and the regulatory domain is `country US`; `wlan0` is an access point on channel 6 with `192.168.4.1/24`; a phone joined with WPA2 and got `192.168.4.10` from udhcpd; and from the Pi, `iw dev wlan0 station dump` lists one authorized station, which answers all 4 pings. The Wi-Fi passphrase is in no file in the repo.
+
+Found in this iteration, for later ones:
+- Ping times of 25 to 115 ms are slow for a phone next to the Pi. `brcmfmac` still turns power save on when `wlan0` comes up (iteration 3), and in AP mode that delays frames. Turning it off (`iw dev wlan0 set power_save off`) should be tried with a before-and-after ping.
+- The `tx bitrate` of 1 MBit/s is likely the rate of the last frame sent (probably a management frame), not the link's real rate; worth reading again under traffic when measuring throughput.
+- udhcpd writes its lease file only every 2 hours: a dashboard listing clients needs a lower `auto_time` or `SIGUSR1` first.
+- The phone reports no internet: there is no router or DNS option, and no NAT to `eth0`. That is the next step for the access point itself.
+- From earlier iterations, unchanged: the CMA reservation, the wrong clock, and root with an empty password (which matters more now that the Pi is on a network, though no login service such as SSH listens on it yet).
