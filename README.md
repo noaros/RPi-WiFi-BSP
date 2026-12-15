@@ -158,7 +158,7 @@ Found in the boot log, for later iterations:
 
 ### 3. Bring up the Wi-Fi interface
 
-Started Dec 15, 2026
+Started and done Dec 15, 2026
 
 Plan: get `wlan0` working on the Pi 4's onboard Cypress CYW43455 chip. The iteration 2 build shows two things missing, not one:
 - The driver: `brcmfmac` and the wireless stack it needs (`cfg80211`) are built as kernel modules (`CONFIG_BRCMFMAC=m`, `CONFIG_CFG80211=m`), but the image has no `/lib/modules` at all. meta-raspberrypi asks for `kernel-modules` and the Wi-Fi firmware in `MACHINE_EXTRA_RRECOMMENDS`, but only `packagegroup-base` installs that list, and `core-image-minimal` installs only `packagegroup-core-boot`.
@@ -167,3 +167,80 @@ Plan: get `wlan0` working on the Pi 4's onboard Cypress CYW43455 chip. The itera
 So add to `kas.yml`, in `IMAGE_INSTALL`: `kernel-module-brcmfmac` (which pulls in `cfg80211` and the other modules it depends on), `linux-firmware-rpidistro-bcm43455` (the firmware and its settings file), `wireless-regdb-static` (the regulatory database `cfg80211` reads for which channels and power levels are allowed) and `iw` (to see and test the interface). The firmware recipe carries `LICENSE_FLAGS = "synaptics-killswitch"`, so BitBake will refuse it until that flag is added to `LICENSE_FLAGS_ACCEPTED`; read the license first. Only these named modules, not all of `kernel-modules`, to keep the image small. No access point yet: hostapd and dnsmasq come from meta-openembedded in a later iteration.
 
 Done when: the image builds with no errors; on the Pi, the boot log shows `brcmfmac` loading the CYW43455 firmware with no errors; `ip link` lists `wlan0`; `iw list` shows `AP` among the supported interface modes; and `iw dev wlan0 scan` finds nearby networks (logged as a count only, with no network names or addresses).
+
+#### Problems encountered
+
+Three problems, in the order hit. The first is the one that mattered: the plan named the driver module but not the second module it loads by name, so the first image booted with the driver loaded and still no `wlan0`.
+
+| # | Step | Symptom | Cause | Fix |
+|---|------|---------|-------|-----|
+| 1 | 9 | Firmware found, then `brcmf_fwvid_request_module: mod=wcc: failed 256` and `brcmf_attach failed`; no `wlan0` | Since kernel 6.x `brcmfmac` keeps each chip vendor's code in its own module (`brcmfmac-wcc`, `-cyw`, `-bca`) and loads it by name at runtime, so the package manager does not know `brcmfmac` needs it | Add `kernel-module-brcmfmac-wcc` to `IMAGE_INSTALL`, rebuild (35 s) and flash again |
+| 2 | 10 | The first command typed after logging in ran with its first letter missing: `-sh: name: not found` for `uname` | After login the shell sends a terminal-size query; the characters sent straight after it are read as the reply | Send an empty line first and wait a second before each command |
+| 3 | 10, 14 | `ip -br link` and `head -4` print BusyBox usage text instead of results | The image's `ip` and `head` are BusyBox, which lack `-br` and the `-N` short form | Use `ip link \| grep` and `grep -m2` instead |
+
+Problem 1 was caught by reading the boot log line by line rather than only checking for a login prompt: the driver loaded (`lsmod` showed it), so a check for the module alone would have passed.
+
+Commands, in the order run, and why:
+
+1. Read the firmware's licence before accepting its flag: `meta-raspberrypi/docs/ipcompliance.md` explains the flag, and the licence text is `debian/copyright` in the firmware source, downloaded at the recipe's pinned `SRCREV` (its md5 matches the recipe's `LIC_FILES_CHKSUM`). The CYW43455 files (`cypress/cyfmac43455*`, `brcmfmac43455*`) are under the Cypress licence: binary redistribution allowed, for use with Cypress chips only. The Synaptics licence the flag is named after, which ends without notice on any breach (the "killswitch"), covers the 43436 and 43456 files, which `linux-firmware-rpidistro-bcm43455` does not install. The flag gates the whole recipe, so it is accepted anyway; poky's own `linux-firmware-bcm43455` needs no flag but is not what meta-raspberrypi uses for the Pi.
+2. Added a `wifi` block to `kas.yml` (`local_conf_header`):
+   - `LICENSE_FLAGS_ACCEPTED += "synaptics-killswitch"`: lets BitBake build the firmware recipe.
+   - `IMAGE_INSTALL:append` with `kernel-module-brcmfmac`, `linux-firmware-rpidistro-bcm43455`, `wireless-regdb-static` and `iw`: the driver (which pulls in `cfg80211` and `brcmutil`), the firmware, the regulatory database and the tool to test with. Named packages, not all of `kernel-modules`, to keep the image small.
+3. Check BitBake sees the settings, the same `docker run ... shell kas.yml -c` line as iteration 2 step 3 with:
+   ```
+   bitbake -e core-image-minimal | grep -E "^(LICENSE_FLAGS_ACCEPTED|IMAGE_INSTALL)="
+   bitbake -e linux-firmware-rpidistro | grep -E "^CYFMAC43455_SDIO_FIRMWARE="
+   ```
+   Result (20 s): `LICENSE_FLAGS_ACCEPTED=" synaptics-killswitch"`, `IMAGE_INSTALL` with the four packages after `packagegroup-core-boot`, and `CYFMAC43455_SDIO_FIRMWARE="minimal"`. That last one only sets the generic `cypress/cyfmac43455-sdio.bin`; step 5 shows what the Pi 4 actually gets.
+4. The build: the iteration 2 `docker run ... build kas.yml` line, output in `build/kas-build-3.log`. Result: 49 s, exit code 0, no warnings or errors; 102 of 3819 tasks run, the rest restored from shared state. The SD card image is now 39 MB compressed (28 MB in iteration 2).
+5. Check the built root filesystem (`build/tmp/work/raspberrypi4_64-poky-linux/core-image-minimal/1.0/rootfs`) before flashing:
+   - `find lib/modules -name '*.ko*'`: `brcmfmac`, `brcmutil`, `cfg80211`, `rfkill`. Iteration 2's image had no `lib/modules` at all.
+   - `ls -l lib/firmware/brcm lib/firmware/cypress`: the Pi 4's own names, `brcmfmac43455-sdio.raspberrypi,4-model-b.{bin,clm_blob,txt}`, with the `.bin` linking to `cyfmac43455-sdio-standard.bin`. So the Pi 4 loads the standard firmware variant; `minimal` is only the fallback for boards without their own link.
+   - `etc/modprobe.d/rpi-brcmfmac.conf` (Raspberry Pi's driver options: `roamoff=1 feature_disable=0x282000`), `lib/firmware/regulatory.db` and `usr/sbin/iw` are all there.
+6. `lsblk -o NAME,SIZE,MODEL,TRAN,RM,MOUNTPOINTS` with the SD card in the USB reader: `/dev/sda`, 29.7 GiB, removable, with the iteration 2 image's two partitions and nothing mounted. Then wrote the image, as in iteration 2:
+   ```
+   sudo bmaptool copy build/tmp/deploy/images/raspberrypi4-64/core-image-minimal-raspberrypi4-64.rootfs.wic.bz2 /dev/sda
+   ```
+   Result: 92.9 MiB of 219.2 MiB written in 4.9 s.
+7. With the card in the Pi and the FTDI adapter wired as in iteration 2, recorded the serial port to a file before powering on, so the whole boot is kept and can be searched:
+   ```
+   stty -F /dev/ttyUSB0 115200 raw -echo -echoe -echok cs8 -cstopb -parenb
+   cat /dev/ttyUSB0 > build/serial-3.log
+   ```
+   `stty` sets the port to the console's 115200 baud, 8 data bits, no parity, one stop bit, and `raw` passes bytes through unchanged. Commands were then sent with `printf '...\r' > /dev/ttyUSB0` and their output read back from the log, instead of typing into `picocom`.
+8. Powered on and searched the log: `grep -aiE 'brcmfmac|cfg80211|wlan|firmware|login:'`.
+9. **Problem 1:** the driver found the chip and chose the right firmware name, then failed:
+   ```
+   brcmfmac: brcmf_fw_alloc_request: using brcm/brcmfmac43455-sdio for chip BCM4345/6
+   brcmfmac: brcmf_fwvid_request_module: mod=wcc: failed 256
+   ieee80211 phy0: brcmf_attach: brcmf_fwvid_attach failed
+   ```
+   `ls build/tmp/work/raspberrypi4_64-poky-linux/linux-raspberrypi/6.6.63+git/packages-split | grep brcm`: the kernel build splits the vendor code into `kernel-module-brcmfmac-wcc`, `-cyw` and `-bca`. The log names `wcc`, so only that one is needed.
+10. Logged in as `root` and ran `uname -r`, `ls` of the `brcmfmac` module folder, `lsmod | grep -E "brcm|cfg80211"` and `ip link`, to record the failure before changing anything. `brcmfmac`, `brcmutil`, `cfg80211` and `rfkill` were loaded, only `brcmfmac.ko.xz` was in the module folder, and `ip link` listed `lo` and `eth0` only. **Problem 2** and **Problem 3** both showed up here.
+11. Added `kernel-module-brcmfmac-wcc` to the `wifi` block in `kas.yml`, with a comment saying why it must be named. Sent `poweroff` over serial so the root filesystem is unmounted cleanly (`reboot: Power down`) before unplugging.
+12. Rebuilt (`build/kas-build-4.log`): 35 s, no warnings or errors, 12 of 3819 tasks run. `brcmfmac-wcc.ko.xz` is now in the root filesystem. Checked `lsblk` again (still `/dev/sda`, now with the step 6 image on it) and wrote the card the same way: 92.9 MiB in 5.2 s.
+13. Powered on again. The firmware now starts:
+    ```
+    brcmfmac: brcmf_c_process_txcap_blob: no txcap_blob available (err=-2)
+    brcmfmac: brcmf_c_preinit_dcmds: Firmware: BCM4345/6 wl0: Aug 29 2023 01:47:08 version 7.45.265 (28bca26 CY) FWID 01-b677b91b
+    ```
+    The `txcap_blob` line is informational: that optional transmit-power file is not in the package, and the driver carries on without it.
+14. Logged in and checked the done-when:
+    - `ip link | grep -E "^[0-9]+:"`: `lo`, `eth0` and `3: wlan0`.
+    - `iw dev`: `phy#0`, interface `wlan0`, type `managed`.
+    - `iw list`, its "Supported interface modes" section: `IBSS`, `managed`, `AP`, `P2P-client`, `P2P-GO`, `P2P-device`.
+    - `iw reg get`: `country 00: DFS-UNSET`, the world regulatory domain, since no country is set yet.
+15. Scanned, printing counts only so no network names or addresses reach the log:
+    ```
+    ip link set wlan0 up && sleep 2 && iw dev wlan0 scan > /tmp/scan
+    echo "exit=$? bss=$(grep -c ^BSS /tmp/scan) 2.4GHz=$(grep -cE "freq: 24[0-9]{2}" /tmp/scan) 5GHz=$(grep -cE "freq: 5[0-9]{3}" /tmp/scan)"
+    ```
+    Result: `exit=0 bss=4 2.4GHz=3 5GHz=1`. The scan file was deleted afterwards, and the Pi shut down with `poweroff`.
+
+Result: the image builds with no errors; at boot `brcmfmac` loads the CYW43455 firmware 7.45.265 with no errors; `wlan0` exists; `iw list` shows `AP` mode; and a scan finds 4 networks on both 2.4 and 5 GHz. The image now has the Wi-Fi driver, its vendor module, the Pi's firmware, the regulatory database and `iw`.
+
+Found in this iteration, for later ones:
+- The boot still prints `ip: SIOCGIFFLAGS: No such device` while configuring interfaces, now with `wlan0` present, so iteration 2 was wrong to blame the missing `wlan0`. `/etc/network/interfaces` has no `auto wlan0`; its `auto /en*=eth` line is a likely source, not yet checked.
+- The regulatory domain is unset (`country 00`), which limits channels and transmit power. An access point needs the country set.
+- `brcmfmac` turns power save on when `wlan0` comes up (`power save enabled`). An access point usually wants it off.
+- The CMA reservation and the wrong clock from iteration 2 are unchanged.

@@ -31,6 +31,24 @@ local_conf_header:
   # as an access point.
   login: |
     EXTRA_IMAGE_FEATURES += "allow-empty-password empty-root-password allow-root-login"
+  # Onboard Wi-Fi (Cypress CYW43455, brcmfmac driver). core-image-minimal
+  # installs neither kernel modules nor firmware, and the driver is a module.
+  # - kernel-module-brcmfmac: the driver; pulls in cfg80211 and brcmutil
+  # - kernel-module-brcmfmac-wcc: the driver's code for this chip's vendor.
+  #   brcmfmac loads it by name at runtime, so nothing pulls it in for us:
+  #   without it, brcmf_fwvid_request_module: mod=wcc: failed, and no wlan0
+  # - linux-firmware-rpidistro-bcm43455: the chip's firmware and the Pi's
+  #   brcmfmac settings (the firmware Raspberry Pi OS ships)
+  # - wireless-regdb-static: which channels and power levels are allowed
+  # - iw: inspect and test the interface
+  # The firmware recipe is gated by the synaptics-killswitch licence flag. The
+  # CYW43455 files are under the Cypress licence (binary redistribution, for
+  # use with Cypress chips only); the Synaptics licence the flag names covers
+  # other chips' files, which this package does not install. See
+  # meta-raspberrypi/docs/ipcompliance.md.
+  wifi: |
+    LICENSE_FLAGS_ACCEPTED += "synaptics-killswitch"
+    IMAGE_INSTALL:append = " kernel-module-brcmfmac kernel-module-brcmfmac-wcc linux-firmware-rpidistro-bcm43455 wireless-regdb-static iw"
 
 repos:
   # Yocto base: BitBake, OpenEmbedded-Core, poky distro settings
