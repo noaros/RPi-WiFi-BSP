@@ -484,7 +484,7 @@ Found in this iteration, for later ones:
 
 ### 7. Give the image its own machine
 
-Started Dec 15, 2026
+Started and done Dec 15, 2026
 
 Plan: define this product's own machine, `rpi4-ap`, in its own BSP layer, so that what belongs to the board (serial port, device tree, kernel configuration, Wi-Fi driver and firmware) is set there, and meta-raspberrypi is used as a base rather than as is. Iteration 6 did the same for the distro and image. The access point, NAT and packages should work as before; the changes are in the kernel and the boot configuration. Six pieces:
 - **A BSP layer, `meta-rpi-ap-bsp/`, in this repo**, separate from meta-ap (distro, image and access point configuration), as Yocto lays out BSP and distro layers. It depends on meta-raspberrypi. `kas.yml` adds it and sets `machine: rpi4-ap`.
@@ -500,11 +500,13 @@ Done when: the image builds with no errors and no warnings, including none from 
 
 #### Problems encountered
 
-One so far, a gap in the plan, found before the build. The steps on the Pi are still to come.
+Three problems, none of them in how the new machine behaves: on the Pi it did what the plan said. One was a gap in the plan, one was on the bench (the SD card not seated, as in iteration 6), and one was a quirk of sending commands over serial.
 
 | # | Step | Symptom | Cause | Fix |
 |---|------|---------|-------|-----|
 | 1 | 1 | The plan checks that `/dev/serial0` points to `ttyAMA0`, but nothing in the image would create `/dev/serial0` | The link comes from udev rules (`99-com.rules` from Raspberry Pi OS), which meta-raspberrypi packages as `udev-rules-rpi` and lists only in `MACHINE_EXTRA_RRECOMMENDS`; `packagegroup-core-boot` does not install those, so iteration 6's image has no such rule. `99-com.rules` also sets groups (`gpio`, `i2c`, `spi` ...) this image does not have | A rule of the machine's own, `serial-aliases.rules` in a new `udev-rules-rpi-ap` recipe in meta-rpi-ap-bsp, installed through `MACHINE_ESSENTIAL_EXTRA_RRECOMMENDS`. It makes `/dev/serial0` and `/dev/serial1` point to the UARTs the device tree's `serial0` and `serial1` aliases name, using only busybox tools |
+| 2 | 16 | After power on, nothing on the serial console but 6 NUL bytes in two minutes, and no answer to Enter | The SD card was not seated properly in the Pi's slot again, so it could not be read | Reseated the card and power-cycled. The Pi booted; reseat the card every time it goes back into the Pi |
+| 3 | 18 | The first command sent after logging in came back as `-sh: ase: not found` | Right after login the shell sends the terminal a size query (`ESC[6n`) and reads the reply; the start of a command sent at once is taken as that reply. `head -3` also failed: busybox `head` needs `-n 3` | Sent the command again. Wait a moment after logging in before the first command |
 
 Commands, in the order run, and why:
 
@@ -525,4 +527,40 @@ Commands, in the order run, and why:
 10. Compared the package manifest with iteration 6's (names with versions): 155 lines against 156. `udev-rules-rpi-ap` is new (Problem 1). `kbd` and `keymaps` are gone: `packagegroup-core-boot` installs `keymaps` (which needs `kbd`) only when the machine has the `keyboard` feature, which `rpi4-ap` removes; the Pi has no keyboard, and the serial console does not use keymaps. The Wi-Fi driver modules, firmware and regulatory database are still there, now through the machine, at the same versions; so are the NAT modules. Every other package is the same at the same version.
 11. Compared the root filesystems (`tar tjf` of both `rootfs.tar.bz2`): 942 entries against 972. Gone: 27 programs in `/usr/bin`, `/etc/init.d/keymap.sh` and its `rcS.d` link, and two `opkg` alternatives, all from `kbd` and `keymaps`. New: `/etc/udev/rules.d/serial-aliases.rules`. `/etc/hostname` is `rpi4-ap`, and `/etc/inittab` starts the getty on `ttyAMA0`. The modules under `/lib/modules` are the same paths as before.
 
-Still to do, with the Pi: flash, boot over serial, and the checks on the Pi in "Done when".
+12. The flash. The card went into the laptop's reader; `lsblk -o NAME,SIZE,MODEL,TRAN,RM,MOUNTPOINTS` showed it as `/dev/sda` again (29.7 GiB, removable, iteration 6's two partitions, nothing mounted). Written with iteration 6's `sudo bmaptool copy ...` line, now naming `build/tmp/deploy/images/rpi4-ap/rpi-ap-image-rpi4-ap.rootfs.wic.bz2`. Result: 94.1 MiB in 5.3 s, synced; `lsblk` then showed the new root partition's size (93.6 MiB).
+13. The card went into the Pi, the serial adapter straight into the laptop (on GPIO 14/15 as before: the PL011 uses the same pins), and the Ethernet to the router.
+14. Checked that nothing had `/dev/ttyUSB0` open (from `/proc/*/fd`): nothing. Recorded the serial port as before (`stty` then `cat /dev/ttyUSB0 > build/serial-7.log`) and checked that this was the only reader.
+15. Powered on: **Problem 2**.
+16. With the card reseated, the Pi booted. From the boot log:
+    - `Kernel command line: ... console=ttyAMA0,115200 ...`: the firmware turned `console=serial0` into `ttyAMA0`.
+    - `Serial: AMBA PL011 UART driver`, `fe201000.serial: ttyAMA0 at MMIO 0xfe201000 ... is a PL011 rev2`, `printk: console [ttyAMA0] enabled`.
+    - `65536K cma-reserved` (`524288K` before): 64 MiB, the device tree's default, now that the VC4 overlay is gone.
+    - brcmfmac loaded the same firmware (`version 7.45.265`) and turned power save on, as before; `Starting HOSTAP Daemon`.
+    - The banner `RPi Wi-Fi access point 0.7 rpi4-ap /dev/ttyAMA0` and the prompt `rpi4-ap login:`.
+17. Logged in as root over serial (commands sent with `printf '...\r' > /dev/ttyUSB0`, as before).
+18. The board checks: **Problem 3** on the first command, then:
+    - `grep -E "^(ID|PRETTY)" /etc/os-release`: `ID=rpi-ap`, `PRETTY_NAME="RPi Wi-Fi access point 0.7 (scarthgap)"`; `hostname`: `rpi4-ap`; `uname -r`: `6.6.63-v8`.
+    - `ls -l /dev/serial*`: `/dev/serial0 -> ttyAMA0` (Problem 1's rule works); `cat /proc/consoles`: `ttyAMA0`.
+    - `grep -i cma /proc/meminfo`: `CmaTotal: 65536 kB`.
+    - `/proc/net/if_inet6` exists, with 4 addresses (loopback, and link-local ones on the interfaces), and so does `/proc/net/tcp6`, missing in iteration 6.
+    - `ls /sys/class/bluetooth` and `cat /proc/asound/cards`: no such file: no Bluetooth or sound in the kernel.
+    - `lsmod`: `brcmfmac`, `brcmfmac_wcc`, `brcmutil`, `cfg80211`, now installed through the machine.
+19. Iteration 5's checks:
+    - `ps`: `hostapd` and `udhcpd` running. `iw dev wlan0 info`: `ssid RPi-WiFi-BSP`, `type AP`, channel 6. `iw reg get`: `country US` (and brcmfmac's own `country 99`, as before).
+    - `cat /proc/sys/net/ipv4/ip_forward`: `1`. `iptables -S`: `-P FORWARD DROP` and the two `FORWARD` rules as before. `iptables -t nat -L POSTROUTING -v -n`: the `MASQUERADE` rule for `192.168.4.0/24` out of `eth0`, at 0 packets.
+    - `ip -4 -o addr show eth0 | grep -c inet`: `1`; `ping -c 3 1.1.1.1`: 0% packet loss.
+20. Joined `RPi-WiFi-BSP` from the phone with the same passphrase. It loaded a web page. Then, from the Pi:
+    - `iw dev wlan0 station dump | grep -cE "^Station"`: `1`.
+    - `killall -USR1 udhcpd`, then `dumpleases -f /var/run/udhcpd.leases`: the phone has `192.168.4.10`.
+    - `iptables -t nat -L POSTROUTING -v -n`: `MASQUERADE` at 325 packets (98K).
+    - `iptables -L FORWARD -v -n`: 13241 packets (2217K) forwarded `wlan0` to `eth0` and 18959 packets (23M) of replies `eth0` to `wlan0`; `policy DROP 0 packets`.
+    - `netstat -ltnu`: only UDP port 67 (udhcpd); no TCP port listening, and no more `/proc/net/tcp6` error.
+    - `ip -6 -o addr`: 4 IPv6 addresses, one of them global: the Pi took one from the home router's IPv6 announcements on `eth0`.
+21. Stopped the serial recorder, and checked that nothing had `/dev/ttyUSB0` open.
+
+Result: the image builds with no errors and no warnings, including none from the kernel's configuration check; the kernel `.config` has sound, Bluetooth and media off and `CONFIG_IPV6=y`; the `Image` is 26.5 MB (27.4 MB before) and the kernel builds 1295 module packages (1807 before); `config.txt` has `dtoverlay=disable-bt` and no `vc4-kms-v3d`; the package manifest has iteration 6's packages, less `kbd` and `keymaps` (no keyboard) and plus `udev-rules-rpi-ap`; and on the Pi the boot shows `rpi4-ap login:` on `ttyAMA0`, the boot log names the PL011, `/dev/serial0` points to `ttyAMA0`, CMA is 64 MiB, `/proc/net/if_inet6` exists, `wlan0` is the access point, the `MASQUERADE` rule is in place, and the phone joined, got an address and loaded a web page.
+
+Found in this iteration, for later ones:
+- The Pi now has IPv6, including a global address from the home router. Nothing listens on TCP, but root still has an empty password. Clients on the access point still get IPv4 only: IPv6 forwarding is off, and no IPv6 rules are set.
+- `bluez-firmware-rpidistro-*` and `linux-firmware-rpidistro-bcm43456` stay in `MACHINE_EXTRA_RRECOMMENDS` from `raspberrypi4-64.conf`. This image does not install them (`packagegroup-core-boot` uses only the essential list), but an image with `packagegroup-base` would.
+- From earlier iterations, unchanged: brcmfmac's power save, udhcpd's 2-hour lease file writes, the `down` lines that leave `FORWARD` at `DROP`, and the wrong clock. The CMA reservation is now fixed.
