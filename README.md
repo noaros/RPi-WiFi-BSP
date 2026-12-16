@@ -4,6 +4,50 @@
 
 Build a custom embedded Linux image (board support package) for the Raspberry Pi 4 with Yocto. The Pi boots straight into a Wi-Fi access point that routes its clients to the internet over Ethernet. The build is laid out the way a product's is: its own machine, derived from `raspberrypi4-64`, with its own kernel configuration and device tree changes; and its own distro, image recipe and package groups. The access point's Wi-Fi throughput is measured and tuned (power save, band, channel width), with the results recorded. The image updates itself over the network: the Pi checks an update server for a newer signed RAUC bundle, downloads it, installs it to the root filesystem slot it is not running from (A/B), and goes back to the previous slot when the new one fails to boot or fails its checks. The same updates also work over Wi-Fi, shown with a second product on the same board, a Wi-Fi client, which keeps a new slot only if it can still join its network.
 
+## Results
+
+All of the goal is done and tested on the board. Each point links to the iteration that shows it, with every command run and its result.
+
+- **Access point.** The Pi boots straight into a WPA2 access point on 5 GHz, channel 36, 80 MHz (hostapd, busybox udhcpd), and routes its clients to the internet over Ethernet with iptables NAT. A phone joins, gets an address and loads web pages. ([4](#4-broadcast-an-access-point), [5](#5-route-clients-to-the-internet))
+- **Product layout.** The board is its own machine, `rpi4-ap`, derived from `raspberrypi4-64`, with its own kernel configuration fragment (sound, Bluetooth and media off, IPv6 built in) and device tree change (`disable-bt`, so the serial console is on the PL011 UART). The Wi-Fi driver and firmware come with the machine. The product is its own distro, `rpi-ap`, with a trimmed feature list, its own image recipe and package groups. Compared with meta-raspberrypi's machine as is, the image went from 27.4 to 26.5 MB, kernel module packages from 1807 to 1295, and the memory reserved for the GPU from 512 to 64 MiB. ([6](#6-give-the-image-its-own-distro-image-recipe-and-package-groups), [7](#7-give-the-image-its-own-machine))
+- **Wi-Fi throughput, measured and tuned.** iperf3 between the Pi and a laptop about 2 m away, the middle of three 10-second TCP runs, in Mbit/s ([8](#8-measure-and-tune-the-access-points-wi-fi-throughput)):
+
+  | Band, channel | Width | Pi sending (download) | Pi receiving (upload) |
+  |---|---|---|---|
+  | 2.4 GHz, 6 | 20 MHz | 57 | 56 |
+  | 5 GHz, 36 | 20 MHz | 69 | 76 |
+  | 5 GHz, 36 | 40 MHz | 101 | 105 |
+  | 5 GHz, 36 | 80 MHz | 103 | 104 |
+
+  Turning power save off made no difference. Above 40 MHz the limit is the SDIO bus between the Pi and its Wi-Fi chip (4 bits at 41.7 MHz), not the radio, whose link ran at 433 Mbit/s. The image uses 80 MHz, with 40 MHz as the fallback if the band gets crowded.
+- **Signed A/B updates with rollback.** The SD card has two root filesystem slots. U-Boot picks the slot to boot, and RAUC installs a signed bundle into the slot not running (a 21 MB bundle in about 6 s). A new slot is kept only if it boots and passes a health check (the access point is up and NAT is in place), else the Pi goes back to the old slot. Tested: a good update, three refused bundles (wrong key, wrong product, older version), a slot that fails its check, and a slot whose kernel cannot start init. ([9](#9-update-the-image-over-the-network-with-rauc-ab-slots-and-rollback))
+- **Updates the Pi finds by itself.** The Pi polls an update server, downloads a newer bundle, installs it and reboots, with nothing typed on it. A refused or rolled-back version is recorded and never downloaded again. ([10](#10-let-the-pi-find-and-install-updates-by-itself))
+- **Updates over Wi-Fi, and a second product.** A Wi-Fi client product, built from the same machine and layers (`kas-wifi-client.yml`), updates itself over Wi-Fi and keeps a new slot only if it can still join its network. A bundle with a wrong Wi-Fi passphrase was rejected and rolled back. The check judges only a newly installed slot and waits, without limit, while its network is out of range, so a power cut that also takes down the router does not throw away a good slot. ([11](#11-update-over-wi-fi), [12](#12-judge-only-a-new-slot-and-do-not-blame-it-for-a-missing-network))
+
+### Layout
+
+- `kas.yml`: the access point build: Yocto scarthgap (5.0 LTS), with poky, meta-raspberrypi, meta-oe and meta-rauc each pinned to a commit. `kas-wifi-client.yml`: the Wi-Fi client, built on `kas.yml`.
+- `meta-rpi-ap-bsp/`: the board: machine `rpi4-ap`, kernel fragment, U-Boot and its boot script, the A/B partition layout (`wic/rpi-ap-dual.wks`), RAUC's slot configuration.
+- `meta-ap/`: the products: distros `rpi-ap` and `rpi-wifi-client`, their images, package groups, update bundles, the access point and client configuration, the health checks and the updater.
+- `scripts/`: `wifi-throughput.sh` (the throughput tests) and `publish-update.sh` (puts a bundle on the update server).
+
+### Build
+
+```
+kas build kas.yml
+```
+
+`kas build kas-wifi-client.yml` builds the Wi-Fi client. The log ran kas 4.8 from its container, `ghcr.io/siemens/kas/kas:4.8`; [iteration 2](#2-build-and-boot-the-minimal-image) has the full `docker run` line. Nothing secret is committed, so the build takes these from the environment and stops if one is missing: `AP_PASSPHRASE` (the access point's Wi-Fi passphrase), `RAUC_KEY_FILE` and `RAUC_CERT_FILE` (the key and certificate that sign update bundles), `UPDATE_URL` (the update server), and for the client `WIFI_CLIENT_SSID` and `WIFI_CLIENT_PSK`. The SD card image is in `build/tmp/deploy/images/rpi4-ap/`; write it with `bmaptool copy`.
+
+### Known limits
+
+This is a development build, not a shippable one:
+- Root logs in with no password, and there is no NTP, so the clock is wrong after every boot.
+- Updates come over plain HTTP from a fixed address built into the image; the signature on each bundle is what protects them. There is no secure boot, so the check that refuses older versions is policy, not protection. The signing key is a file on the build machine.
+- The boot partition (device trees, `config.txt`) is never updated.
+- The Wi-Fi client's network is fixed at build time, and a network that does not advertise its name counts as out of range.
+- Clients of the access point get IPv4 only, and use public DNS servers directly.
+
 ## Log
 
 Iterations in order, oldest first. Each is a small piece of the goal above.
