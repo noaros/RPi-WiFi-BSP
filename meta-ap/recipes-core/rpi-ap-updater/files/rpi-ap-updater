@@ -85,7 +85,14 @@ check() {
     rm -f "$BUNDLE"
     echo "$version" >> "$STATE/failed"
     sync
-    log "RAUC refused $version, not trying it again: $(grep -E 'failed|rejected|mismatch|Refusing' "$STATE/install.log" | tail -n 1)"
+    # The reason: RAUC's message on why the installation failed or was
+    # rejected (its last line only says that installing failed). Colour
+    # codes removed.
+    esc=$(printf '\033')
+    reason=$(sed "s/$esc\[[0-9;]*m//g" "$STATE/install.log" |
+        grep -o -E 'Installation [0-9a-f]+ (failed|rejected): .*' | tail -n 1 |
+        sed 's/^Installation [0-9a-f]* //')
+    log "RAUC refused $version, not trying it again: $reason"
 }
 
 mkdir -p "$STATE"
