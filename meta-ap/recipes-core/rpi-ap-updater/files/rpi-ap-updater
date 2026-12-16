@@ -1,8 +1,8 @@
 #!/bin/sh
 # rpi-ap-updater: find, install and keep updates without anyone on the Pi.
 #
-# Every INTERVAL seconds, fetch $UPDATE_URL/$MACHINE.latest from the update
-# server: one line, "VERSION BUNDLE-FILE". If VERSION is newer than the
+# Every INTERVAL seconds, fetch $UPDATE_URL/$COMPATIBLE.latest from the update
+# server (COMPATIBLE: RAUC's, from /etc/rauc/system.conf): one line, "VERSION BUNDLE-FILE". If VERSION is newer than the
 # running system's and has not failed before, download the bundle into /data,
 # install it with RAUC (which checks its signature, and the pre-install
 # handler its version) and reboot. rauc-mark-good then keeps the new slot or
@@ -14,9 +14,10 @@
 # - failed: versions RAUC refused or that were rolled back. Never tried again,
 #   so a bad update cannot be installed and rolled back over and over.
 #
-# Configuration: /etc/rpi-ap-updater.conf (UPDATE_URL, MACHINE, INTERVAL).
+# Configuration: /etc/rpi-ap-updater.conf (UPDATE_URL, INTERVAL).
 
 . /etc/rpi-ap-updater.conf
+COMPATIBLE=$(sed -n 's/^compatible=//p' /etc/rauc/system.conf)
 
 STATE=/data/rpi-ap-update
 BUNDLE=$STATE/update.raucb
@@ -45,7 +46,7 @@ newer() {
 
 check() {
     running=$(running_version)
-    if ! latest=$(wget -q -T 30 -O - "$UPDATE_URL/$MACHINE.latest" 2> /dev/null); then
+    if ! latest=$(wget -q -T 30 -O - "$UPDATE_URL/$COMPATIBLE.latest" 2> /dev/null); then
         log "cannot reach the update server; trying again in $INTERVAL s"
         return
     fi
@@ -54,7 +55,7 @@ check() {
     file=$2
     if ! echo "$version" | grep -q -E '^[0-9]+(\.[0-9]+)*$' ||
             ! echo "$file" | grep -q -E '^[A-Za-z0-9._-]+\.raucb$'; then
-        log "the server's $MACHINE.latest is not valid; trying again in $INTERVAL s"
+        log "the server's $COMPATIBLE.latest is not valid; trying again in $INTERVAL s"
         return
     fi
     if ! newer "$version" "$running"; then

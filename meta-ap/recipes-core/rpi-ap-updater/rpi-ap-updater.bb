@@ -34,14 +34,11 @@ do_install() {
     install -d ${D}${sbindir} ${D}${sysconfdir}/init.d
     install -m 0755 ${WORKDIR}/rpi-ap-updater ${D}${sbindir}/rpi-ap-updater
     install -m 0755 ${WORKDIR}/rpi-ap-updater.init ${D}${sysconfdir}/init.d/rpi-ap-updater
-    sed -e 's#@UPDATE_URL@#${UPDATE_URL}#' -e 's#@MACHINE@#${MACHINE}#' \
+    sed -e 's#@UPDATE_URL@#${UPDATE_URL}#' \
         -e 's#@INTERVAL@#${RPI_AP_UPDATE_INTERVAL}#' \
         ${WORKDIR}/rpi-ap-updater.conf > ${D}${sysconfdir}/rpi-ap-updater.conf
     chmod 0644 ${D}${sysconfdir}/rpi-ap-updater.conf
 }
-
-# The machine name is in its configuration
-PACKAGE_ARCH = "${MACHINE_ARCH}"
 
 # rauc installs; fw_printenv (with rauc) tells whether this slot was marked bad
 RDEPENDS:${PN} = "rauc"

@@ -1,0 +1,26 @@
+# The second product on the same board: the Wi-Fi client (meta-ap's
+# rpi-wifi-client distro and image). Everything else is kas.yml's.
+# Build: kas build kas-wifi-client.yml
+
+header:
+  version: 14
+  includes:
+    - kas.yml
+
+distro: rpi-wifi-client
+target: rpi-wifi-client-image
+
+local_conf_header:
+  # Its own temporary folder, so the two products' builds do not mix (both
+  # are for machine rpi4-ap); downloads and shared state are shared
+  tmpdir: |
+    TMPDIR = "${TOPDIR}/tmp-wifi-client"
+
+# The Wi-Fi network the client joins is never committed: kas passes its name
+# and passphrase from the environment, and the wpa-supplicant build stops
+# with an error if they are not set (meta-ap's wpa-supplicant bbappend).
+# The update bundle is rpi-wifi-client-bundle; the signing key and update
+# server are as in kas.yml.
+env:
+  WIFI_CLIENT_SSID: null
+  WIFI_CLIENT_PSK: null

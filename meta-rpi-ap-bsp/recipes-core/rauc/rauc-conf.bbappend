@@ -4,3 +4,8 @@
 FILESEXTRAPATHS:prepend:rpi4-ap := "${THISDIR}/files:"
 
 PACKAGE_ARCH = "${MACHINE_ARCH}"
+
+do_install:prepend() {
+    sed -i 's/@RAUC_SYSTEM_COMPATIBLE@/${RAUC_SYSTEM_COMPATIBLE}/' ${WORKDIR}/system.conf
+}
+do_install[vardeps] += "RAUC_SYSTEM_COMPATIBLE"

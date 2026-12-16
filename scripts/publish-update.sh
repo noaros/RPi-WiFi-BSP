@@ -6,8 +6,8 @@
 # Reads the bundle's version and compatible with the build's own rauc (from
 # the rpi-ap-bundle recipe's native sysroot), without checking the signature:
 # that is the Pi's job, and the tests publish wrongly signed bundles on
-# purpose. Copies the bundle to DIR as rpi-ap-bundle-VERSION.raucb, then
-# rewrites DIR/COMPATIBLE.latest to "VERSION rpi-ap-bundle-VERSION.raucb"
+# purpose. Copies the bundle to DIR as COMPATIBLE-VERSION.raucb, then
+# rewrites DIR/COMPATIBLE.latest to "VERSION COMPATIBLE-VERSION.raucb"
 # (written to a temporary file and renamed, so the Pi never reads half a
 # line). Run from the top of the repo, after a build.
 
@@ -31,7 +31,7 @@ if [ -z "$version" ] || [ -z "$compatible" ]; then
 fi
 
 mkdir -p "$dir"
-name=rpi-ap-bundle-$version.raucb
+name=$compatible-$version.raucb
 cp "$bundle" "$dir/$name"
 echo "$version $name" > "$dir/$compatible.latest.tmp"
 mv "$dir/$compatible.latest.tmp" "$dir/$compatible.latest"

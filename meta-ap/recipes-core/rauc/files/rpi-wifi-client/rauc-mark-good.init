@@ -1,0 +1,47 @@
+#!/bin/sh
+### BEGIN INIT INFO
+# Provides:          rauc-mark-good
+# Required-Start:    networking
+# Default-Start:     2 3 4 5
+# Short-Description: Keep the booted slot only if the Wi-Fi works
+### END INIT INFO
+#
+# The Wi-Fi client's health check (distro rpi-wifi-client). Run last at boot
+# (S99). After an update, U-Boot boots the new slot with a few tries left;
+# this decides whether the slot is kept. The client is updated over Wi-Fi, so
+# a slot that cannot join the network could never be updated again:
+# - wlan0 is joined to a network and has an IPv4 address within 60 s, and
+#   still has 5 s later: "rauc status mark-good" gives the slot its tries
+#   back, and it stays.
+# - otherwise: "rauc status mark-bad" takes the slot's tries away and the Pi
+#   reboots, so U-Boot boots the other slot.
+
+wifi_up() {
+    iw dev wlan0 link 2> /dev/null | grep -q '^Connected to' &&
+        ip -4 addr show dev wlan0 2> /dev/null | grep -q ' inet '
+}
+
+say() {
+    echo "rauc-mark-good: $*"
+    logger -t rauc-mark-good "$*"
+}
+
+case "$1" in
+start)
+    i=0
+    while ! wifi_up && [ $i -lt 60 ]; do
+        sleep 1
+        i=$((i + 1))
+    done
+    if wifi_up && sleep 5 && wifi_up; then
+        say "Wi-Fi joined with an address after ${i} s and 5 s later; marking this slot good"
+        rauc status mark-good
+    else
+        say "Wi-Fi not joined, or no address, or not steady, after ${i} s; marking this slot bad and rebooting"
+        rauc status mark-bad
+        reboot
+    fi
+    ;;
+esac
+
+exit 0

@@ -1,0 +1,17 @@
+# /etc/network/interfaces for the Wi-Fi client (distro rpi-wifi-client).
+# Its only network is Wi-Fi: no eth0.
+
+auto lo
+iface lo inet loopback
+
+# Wi-Fi: wpa_supplicant joins the network in /etc/wpa_supplicant.conf, and
+# keeps rejoining it if the link drops; busybox udhcpc gets the address. Both
+# run in the background (-B, -b), so a network that is not there yet at boot
+# does not hold up the boot, and udhcpc keeps asking until it is.
+# "manual": ifup sets no address itself; these lines do it all.
+auto wlan0
+iface wlan0 inet manual
+	up wpa_supplicant -B -D nl80211 -i wlan0 -c /etc/wpa_supplicant.conf -P /var/run/wpa_supplicant.wlan0.pid
+	up udhcpc -b -R -i wlan0 -p /var/run/udhcpc.wlan0.pid
+	down kill $(cat /var/run/udhcpc.wlan0.pid)
+	down kill $(cat /var/run/wpa_supplicant.wlan0.pid)

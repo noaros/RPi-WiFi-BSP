@@ -11,7 +11,11 @@ PACKAGECONFIG = "nocreate"
 RRECOMMENDS:${PN}:remove = "squashfs-tools"
 
 # rauc-mark-good, run last at boot: meta-rauc's marks the slot good as soon
-# as it boots. This one first checks that the access point is up, and marks
-# the slot bad and reboots if not (files/rauc-mark-good.init).
+# as it boots. This one first checks that the product works, and marks the
+# slot bad and reboots if not: the access point (files/rauc-mark-good.init),
+# or for the Wi-Fi client, the Wi-Fi link
+# (files/rpi-wifi-client/rauc-mark-good.init).
 FILESEXTRAPATHS:prepend := "${THISDIR}/files:"
-RDEPENDS:${PN}-mark-good += "iw iptables"
+MARK_GOOD_RDEPENDS = "iw iptables"
+MARK_GOOD_RDEPENDS:rpi-wifi-client = "iw"
+RDEPENDS:${PN}-mark-good += "${MARK_GOOD_RDEPENDS}"

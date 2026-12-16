@@ -6,7 +6,7 @@ LICENSE = "MIT"
 inherit bundle
 
 # A Pi installs the bundle only if this matches its system.conf
-RAUC_BUNDLE_COMPATIBLE = "${MACHINE}"
+RAUC_BUNDLE_COMPATIBLE = "${RAUC_SYSTEM_COMPATIBLE}"
 # The version, checked against the running system's by the Pi's pre-install
 # handler; the image's /etc/os-release has the same (VERSION_ID)
 RAUC_BUNDLE_VERSION = "${DISTRO_VERSION}"
