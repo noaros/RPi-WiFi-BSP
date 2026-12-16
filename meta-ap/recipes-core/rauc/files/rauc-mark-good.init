@@ -8,14 +8,17 @@
 #
 # Run last at boot (S99). After an update, U-Boot boots the new slot with a
 # few tries left; this decides whether the slot is kept:
-# - the access point works (hostapd running, wlan0 in AP mode, the NAT rule
-#   in place) within 60 s: "rauc status mark-good" gives the slot its tries
-#   back, and it stays.
+# - the access point works within 60 s, and still does 5 s later:
+#   "rauc status mark-good" gives the slot its tries back, and it stays.
+#   Works means hostapd reports state=ENABLED (it is broadcasting on its
+#   channel), wlan0 is in AP mode, and the NAT rule is in place. hostapd
+#   puts wlan0 in AP mode before it sets the channel, and exits if that
+#   fails, so AP mode and a running hostapd alone can pass for a moment.
 # - otherwise: "rauc status mark-bad" takes the slot's tries away and the Pi
 #   reboots, so U-Boot boots the other slot.
 
 ap_up() {
-    pidof hostapd > /dev/null &&
+    hostapd_cli -i wlan0 status 2> /dev/null | grep -q '^state=ENABLED$' &&
         iw dev wlan0 info 2> /dev/null | grep -q 'type AP' &&
         iptables -t nat -C POSTROUTING -s 192.168.4.0/24 -o eth0 -j MASQUERADE 2> /dev/null
 }
@@ -32,11 +35,11 @@ start)
         sleep 1
         i=$((i + 1))
     done
-    if ap_up; then
-        say "access point up after ${i} s; marking this slot good"
+    if ap_up && sleep 5 && ap_up; then
+        say "access point up after ${i} s and 5 s later; marking this slot good"
         rauc status mark-good
     else
-        say "access point not up after 60 s; marking this slot bad and rebooting"
+        say "access point not up, or not steady, after ${i} s; marking this slot bad and rebooting"
         rauc status mark-bad
         reboot
     fi

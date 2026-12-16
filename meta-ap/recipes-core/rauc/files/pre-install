@@ -1,7 +1,7 @@
 #!/bin/sh
 # RAUC pre-install handler (system.conf, [handlers]): runs after the bundle's
-# signature and compatible string are checked and before anything is written.
-# A non-zero exit refuses the bundle.
+# signature is checked and before anything is written (RAUC 1.15 checks the
+# compatible string after it). A non-zero exit refuses the bundle.
 #
 # Refuses a bundle whose version (version= in the [update] section of its
 # manifest) is older than the running system's (VERSION_ID in
