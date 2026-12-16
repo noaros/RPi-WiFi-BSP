@@ -6,8 +6,11 @@
 # Short-Description: Keep the booted slot only if the access point works
 ### END INIT INFO
 #
-# Run last at boot (S99). After an update, U-Boot boots the new slot with a
-# few tries left; this decides whether the slot is kept:
+# Run last at boot (S99). Only a new slot is judged: one installed and not
+# yet decided on (/usr/lib/rauc/new-slot.sh). Any other boot keeps its slot
+# at once, which also gives it its tries back in U-Boot. After an update,
+# U-Boot boots the new slot with a few tries left; this decides whether it
+# is kept:
 # - the access point works within 60 s, and still does 5 s later:
 #   "rauc status mark-good" gives the slot its tries back, and it stays.
 #   Works means hostapd reports state=ENABLED (it is broadcasting on its
@@ -28,8 +31,19 @@ say() {
     logger -t rauc-mark-good "$*"
 }
 
+. /usr/lib/rauc/new-slot.sh
+
 case "$1" in
 start)
+    if ! booted_slot_is_new; then
+        if [ -n "$(new_slot)" ]; then
+            say "new slot $(new_slot) was not kept (rolled back)"
+            forget_new_slot
+        fi
+        say "slot $(booted_slot) is not new; keeping it"
+        rauc status mark-good
+        exit 0
+    fi
     i=0
     while ! ap_up && [ $i -lt 60 ]; do
         sleep 1
@@ -38,9 +52,11 @@ start)
     if ap_up && sleep 5 && ap_up; then
         say "access point up after ${i} s and 5 s later; marking this slot good"
         rauc status mark-good
+        forget_new_slot
     else
         say "access point not up, or not steady, after ${i} s; marking this slot bad and rebooting"
         rauc status mark-bad
+        forget_new_slot
         reboot
     fi
     ;;

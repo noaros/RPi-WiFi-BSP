@@ -1,0 +1,20 @@
+#!/bin/sh
+# RAUC post-install handler (system.conf, [handlers]): runs after a bundle
+# has been installed, whoever ran "rauc install". Records the slot just
+# written as new (see /usr/lib/rauc/new-slot.sh), so the first boot from it
+# judges it and other boots do not. RAUC passes the slots it wrote in
+# RAUC_TARGET_SLOTS, and each slot's boot name in RAUC_SLOT_BOOTNAME_<N>.
+
+. /usr/lib/rauc/new-slot.sh
+
+for i in $RAUC_TARGET_SLOTS; do
+    eval class=\$RAUC_SLOT_CLASS_$i
+    eval bootname=\$RAUC_SLOT_BOOTNAME_$i
+    if [ "$class" = rootfs ] && [ -n "$bootname" ]; then
+        mkdir -p "$(dirname "$NEW_SLOT_FILE")"
+        echo "$bootname" > "$NEW_SLOT_FILE"
+        sync
+        echo "Slot $bootname is new: its first boot will decide whether it is kept"
+    fi
+done
+exit 0

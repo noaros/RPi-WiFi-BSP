@@ -3,44 +3,158 @@
 # Provides:          rauc-mark-good
 # Required-Start:    networking
 # Default-Start:     2 3 4 5
-# Short-Description: Keep the booted slot only if the Wi-Fi works
+# Short-Description: Keep a new slot only if it can join its Wi-Fi network
 ### END INIT INFO
 #
 # The Wi-Fi client's health check (distro rpi-wifi-client). Run last at boot
-# (S99). After an update, U-Boot boots the new slot with a few tries left;
-# this decides whether the slot is kept. The client is updated over Wi-Fi, so
-# a slot that cannot join the network could never be updated again:
-# - wlan0 is joined to a network and has an IPv4 address within 60 s, and
-#   still has 5 s later: "rauc status mark-good" gives the slot its tries
-#   back, and it stays.
-# - otherwise: "rauc status mark-bad" takes the slot's tries away and the Pi
-#   reboots, so U-Boot boots the other slot.
+# (S99). Only a new slot is judged: one installed and not yet decided on
+# (/usr/lib/rauc/new-slot.sh). Any other boot keeps its slot at once, which
+# also gives it its tries back in U-Boot: a slot already kept is not blamed
+# for a network that is not there, after a power cut, say, when the router
+# starts after the Pi.
+#
+# The client is updated over Wi-Fi, so a new slot that cannot join its
+# network could never be updated again. But the network may also just be
+# away (a router restarting), which is not the slot's fault. Every 10 s:
+# - joined with an IPv4 address, and still 5 s later: keep the slot
+#   ("rauc status mark-good").
+# - the network is seen in a scan but not joined within 120 s of first being
+#   seen: the slot cannot join a network that is there; mark it bad and
+#   reboot, so U-Boot boots the other slot.
+# - scanning does not work at all (no wlan0, or every scan fails) for 120 s:
+#   the update broke the Wi-Fi itself; mark the slot bad and reboot.
+# - scanning works but the network is not among what it finds: the network
+#   is away. Wait, with no limit, logging every minute.
+# The check runs in the background, so the boot finishes; rpi-ap-updater
+# does not check for updates until it has decided.
+
+. /usr/lib/rauc/new-slot.sh
+
+say() {
+    echo "rauc-mark-good: $*" > /dev/console
+    logger -t rauc-mark-good "$*"
+}
 
 wifi_up() {
     iw dev wlan0 link 2> /dev/null | grep -q '^Connected to' &&
         ip -4 addr show dev wlan0 2> /dev/null | grep -q ' inet '
 }
 
-say() {
-    echo "rauc-mark-good: $*"
-    logger -t rauc-mark-good "$*"
+# The network's name as iw prints it: wpa_supplicant.conf has it in hex.
+# iw prints a byte as itself if it is printable and not a space or
+# backslash, a space as itself unless it is first or last, and anything else
+# as \xNN.
+ssid_hex=$(sed -n 's/^[[:space:]]*ssid=//p' /etc/wpa_supplicant.conf)
+ssid_iw=$(echo "$ssid_hex" | awk '{
+    n = length($0) / 2
+    for (i = 1; i <= n; i++) {
+        b = 0
+        for (j = 0; j < 2; j++)
+            b = b * 16 + index("0123456789abcdef", tolower(substr($0, 2 * i - 2 + j + 1, 1))) - 1
+        if (b > 32 && b < 127 && b != 92) s = s sprintf("%c", b)
+        else if (b == 32 && i != 1 && i != n) s = s " "
+        else s = s sprintf("\\x%02x", b)
+    }
+    print s
+}')
+
+# Scan results, or failure if scanning does not work. wpa_supplicant scans
+# too; if the kernel is busy with its scan (-16, EBUSY), scanning works, and
+# the results of the latest scan are read instead.
+scan() {
+    if out=$(iw dev wlan0 scan 2>&1); then
+        echo "$out"
+        return 0
+    fi
+    case "$out" in
+    *"(-16)"*) iw dev wlan0 scan dump 2> /dev/null; return 0 ;;
+    esac
+    return 1
+}
+
+network_seen() {
+    awk -v want="$ssid_iw" 'sub(/^[[:space:]]*SSID: /, "") && $0 == want { found = 1 }
+        END { exit !found }'
+}
+
+now() {
+    cut -d. -f1 /proc/uptime
+}
+
+keep() {
+    say "$*; marking slot $(booted_slot) good"
+    rauc status mark-good
+    forget_new_slot
+}
+
+reject() {
+    say "$*; marking slot $(booted_slot) bad and rebooting"
+    rauc status mark-bad
+    forget_new_slot
+    reboot
+}
+
+judge() {
+    start=$(now)
+    seen_since=
+    fail_since=
+    logged=
+    while true; do
+        t=$(($(now) - start))
+        if wifi_up && sleep 5 && wifi_up; then
+            keep "Wi-Fi joined with an address after ${t} s and 5 s later"
+            return
+        fi
+        t=$(($(now) - start))
+        if results=$(scan); then
+            fail_since=
+            if echo "$results" | network_seen; then
+                if [ -z "$seen_since" ]; then
+                    seen_since=$t
+                    say "the network is there (seen after ${t} s); it must be joined within 120 s"
+                fi
+                if [ $((t - seen_since)) -ge 120 ]; then
+                    reject "the network has been there for 120 s but was not joined"
+                    return
+                fi
+            else
+                if [ -n "$seen_since" ]; then
+                    say "the network is gone again after ${t} s"
+                    seen_since=
+                fi
+                if [ -z "$logged" ] || [ $((t - logged)) -ge 60 ]; then
+                    say "scanning works, but the network is not there after ${t} s: not the slot's fault; waiting for it"
+                    logged=$t
+                fi
+            fi
+        else
+            seen_since=
+            if [ -z "$fail_since" ]; then
+                fail_since=$t
+                say "Wi-Fi scanning does not work (after ${t} s)"
+            fi
+            if [ $((t - fail_since)) -ge 120 ]; then
+                reject "Wi-Fi scanning has not worked for 120 s"
+                return
+            fi
+        fi
+        sleep 10
+    done
 }
 
 case "$1" in
 start)
-    i=0
-    while ! wifi_up && [ $i -lt 60 ]; do
-        sleep 1
-        i=$((i + 1))
-    done
-    if wifi_up && sleep 5 && wifi_up; then
-        say "Wi-Fi joined with an address after ${i} s and 5 s later; marking this slot good"
+    if ! booted_slot_is_new; then
+        if [ -n "$(new_slot)" ]; then
+            say "new slot $(new_slot) was not kept (rolled back)"
+            forget_new_slot
+        fi
+        say "slot $(booted_slot) is not new; keeping it"
         rauc status mark-good
-    else
-        say "Wi-Fi not joined, or no address, or not steady, after ${i} s; marking this slot bad and rebooting"
-        rauc status mark-bad
-        reboot
+        exit 0
     fi
+    say "slot $(booted_slot) is new; checking that it can join the Wi-Fi network"
+    judge < /dev/null > /dev/null 2>&1 &
     ;;
 esac
 

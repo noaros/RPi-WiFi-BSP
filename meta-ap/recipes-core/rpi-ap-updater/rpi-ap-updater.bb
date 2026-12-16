@@ -40,5 +40,6 @@ do_install() {
     chmod 0644 ${D}${sysconfdir}/rpi-ap-updater.conf
 }
 
-# rauc installs; fw_printenv (with rauc) tells whether this slot was marked bad
-RDEPENDS:${PN} = "rauc"
+# rauc installs; fw_printenv (with rauc) tells whether this slot was marked
+# bad; new-slot.sh (with RAUC's configuration, rauc-conf) whether it is new
+RDEPENDS:${PN} = "rauc virtual-rauc-conf"

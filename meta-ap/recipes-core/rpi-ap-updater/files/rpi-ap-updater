@@ -2,7 +2,8 @@
 # rpi-ap-updater: find, install and keep updates without anyone on the Pi.
 #
 # Every INTERVAL seconds, fetch $UPDATE_URL/$COMPATIBLE.latest from the update
-# server (COMPATIBLE: RAUC's, from /etc/rauc/system.conf): one line, "VERSION BUNDLE-FILE". If VERSION is newer than the
+# server (COMPATIBLE: RAUC's, from /etc/rauc/system.conf): one line,
+# "VERSION BUNDLE-FILE". If VERSION is newer than the
 # running system's and has not failed before, download the bundle into /data,
 # install it with RAUC (which checks its signature, and the pre-install
 # handler its version) and reboot. rauc-mark-good then keeps the new slot or
@@ -98,9 +99,22 @@ check() {
 
 mkdir -p "$STATE"
 
-# rauc-mark-good runs first at boot. If it marked this slot bad, the Pi is
-# about to reboot into the other slot: do nothing here.
-slot=$(sed -n 's/.*rauc\.slot=\([^ ]*\).*/\1/p' /proc/cmdline)
+. /usr/lib/rauc/new-slot.sh
+slot=$(booted_slot)
+
+# rauc-mark-good runs first at boot. While it has not decided on a new slot
+# (the Wi-Fi client's check waits for its network in the background), do
+# not check: installing into the other slot now would overwrite the only
+# slot known to work.
+if booted_slot_is_new; then
+    log "slot $slot is new and not yet kept; waiting for rauc-mark-good before checking for updates"
+    while booted_slot_is_new; do
+        sleep 10
+    done
+fi
+
+# If rauc-mark-good marked this slot bad, the Pi is about to reboot into the
+# other slot: do nothing here.
 if [ "$(fw_printenv "BOOT_${slot}_LEFT" 2> /dev/null | cut -d= -f2)" = 0 ]; then
     log "slot $slot is marked bad; not checking for updates"
     exit 0

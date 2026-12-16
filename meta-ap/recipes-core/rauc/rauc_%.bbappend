@@ -18,4 +18,6 @@ RRECOMMENDS:${PN}:remove = "squashfs-tools"
 FILESEXTRAPATHS:prepend := "${THISDIR}/files:"
 MARK_GOOD_RDEPENDS = "iw iptables"
 MARK_GOOD_RDEPENDS:rpi-wifi-client = "iw"
-RDEPENDS:${PN}-mark-good += "${MARK_GOOD_RDEPENDS}"
+# Both use new-slot.sh, which comes with the configuration (rauc-conf); rauc
+# itself only recommends that
+RDEPENDS:${PN}-mark-good += "${MARK_GOOD_RDEPENDS} virtual-rauc-conf"
