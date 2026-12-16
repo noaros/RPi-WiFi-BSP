@@ -15,6 +15,7 @@ IMAGE_INSTALL = "\
     packagegroup-rpi-ap-wifi \
     packagegroup-rpi-ap-ap \
     packagegroup-rpi-ap-nat \
+    packagegroup-rpi-ap-update \
     ${CORE_IMAGE_EXTRA_INSTALL} \
 "
 
@@ -25,6 +26,11 @@ IMAGE_INSTALL = "\
 FEATURE_PACKAGES_wifi-test = "iperf3"
 
 IMAGE_LINGUAS = ""
+
+# glib (which RAUC uses) recommends shared-mime-info, the database of file
+# types for desktop applications, which brings libxml2 and libstdc++ with it.
+# Nothing on the access point looks up file types.
+BAD_RECOMMENDATIONS += "shared-mime-info"
 
 # As core-image-minimal: the root filesystem is at least 8 MiB
 IMAGE_ROOTFS_SIZE ?= "8192"

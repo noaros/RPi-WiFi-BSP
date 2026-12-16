@@ -1,0 +1,31 @@
+#!/bin/sh
+# RAUC pre-install handler (system.conf, [handlers]): runs after the bundle's
+# signature and compatible string are checked and before anything is written.
+# A non-zero exit refuses the bundle.
+#
+# Refuses a bundle whose version (RAUC_MF_VERSION, from its manifest) is
+# older than the running system's (VERSION_ID in /etc/os-release; both come
+# from the distro's DISTRO_VERSION), so an old bundle, even a correctly
+# signed one, is not installed by mistake. A policy, not a protection: with
+# no secure boot, anyone who can write to the SD card can put any image on it.
+
+. /etc/os-release
+running=$VERSION_ID
+new=$RAUC_MF_VERSION
+
+# Compare dotted numbers field by field: 0.9.1 is newer than 0.9
+older=$(awk -v a="$new" -v b="$running" 'BEGIN {
+    n = split(a, x, "."); m = split(b, y, ".")
+    for (i = 1; i <= (n > m ? n : m); i++) {
+        if (x[i] + 0 < y[i] + 0) { print 1; exit }
+        if (x[i] + 0 > y[i] + 0) { print 0; exit }
+    }
+    print 0
+}')
+
+if [ "$older" = 1 ]; then
+    echo "Refusing bundle version $new: older than the running $running" >&2
+    exit 1
+fi
+echo "Bundle version $new, running $running: allowed"
+exit 0

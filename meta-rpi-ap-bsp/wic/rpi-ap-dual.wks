@@ -1,0 +1,19 @@
+# short-description: SD card for the rpi4-ap machine, with A/B root filesystems
+# long-description: The partition layout RAUC updates (see recipes-core/rauc):
+# the boot partition, two root filesystem slots and a data partition. Based
+# on meta-rauc-community's sdimage-dual-raspberrypi.wks.in.
+#
+# 1 boot: the Pi's firmware, config.txt, the device trees and U-Boot with its
+#   boot script and environment (uboot.env). Shared by both slots and not
+#   updated by RAUC.
+# 2, 3 rootfs_A and rootfs_B: the root filesystem slots, both written with the
+#   same image. 512 MiB each, so a later image has room to grow.
+# 4 data: kept across updates; RAUC's own state and downloaded bundles.
+#
+# --no-fstab-update: the mounts are in the image's own /etc/fstab (base-files
+# bbappend), since the root filesystem a bundle carries never passes through
+# wic.
+part /boot/firmware --source bootimg-partition --ondisk mmcblk0 --fstype=vfat --label boot --active --align 4096 --size 100 --no-fstab-update
+part / --source rootfs --ondisk mmcblk0 --fstype=ext4 --label rootfs_A --align 4096 --fixed-size 512M
+part / --source rootfs --ondisk mmcblk0 --fstype=ext4 --label rootfs_B --align 4096 --fixed-size 512M
+part /data --ondisk mmcblk0 --fstype=ext4 --label data --align 4096 --fixed-size 128M --no-fstab-update

@@ -41,8 +41,13 @@ local_conf_header:
 # The Wi-Fi passphrase is never committed. kas passes AP_PASSPHRASE from the
 # environment to BitBake, and the hostapd build stops with an error if it is
 # not set or is not 8 to 63 printable ASCII characters.
+# Nor is the key that signs update bundles: RAUC_KEY_FILE and RAUC_CERT_FILE
+# are the paths of the signing key and its certificate, and the bundle build
+# (rpi-ap-bundle) stops with an error if they are not set.
 env:
   AP_PASSPHRASE: null
+  RAUC_KEY_FILE: null
+  RAUC_CERT_FILE: null
 
 repos:
   # Yocto base: BitBake, OpenEmbedded-Core, poky distro settings
@@ -68,6 +73,13 @@ repos:
     commit: 4cfdccb464215941c86909ed2539908d6e264adb
     layers:
       meta-oe:
+
+  # RAUC, for signed A/B updates: the rauc tool for the Pi and the build
+  # host, and the bundle class
+  meta-rauc:
+    url: https://github.com/rauc/meta-rauc
+    branch: scarthgap
+    commit: d63878f20eba7a85ecf53566e7a3377e78bb46ac
 
   # This repo's own layers. meta-rpi-ap-bsp: the rpi4-ap machine (board
   # support). meta-ap: the rpi-ap distro, the rpi-ap-image image, its package

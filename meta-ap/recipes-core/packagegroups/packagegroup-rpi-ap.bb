@@ -6,7 +6,7 @@ PACKAGE_ARCH = "${MACHINE_ARCH}"
 
 inherit packagegroup
 
-PACKAGES = "${PN}-wifi ${PN}-ap ${PN}-nat"
+PACKAGES = "${PN}-wifi ${PN}-ap ${PN}-nat ${PN}-update"
 
 # Wi-Fi tools. The driver, firmware and regulatory database are board
 # support, installed by the rpi4-ap machine (meta-rpi-ap-bsp).
@@ -40,4 +40,14 @@ RDEPENDS:${PN}-nat = "\
     kernel-module-iptable-filter \
     kernel-module-xt-masquerade \
     kernel-module-xt-conntrack \
+"
+
+# Updates over the network (signed RAUC bundles, see rpi-ap-bundle):
+# - rauc: installs a bundle into the slot not running; brings its
+#   configuration (rauc-conf), fw_setenv for U-Boot, and rauc-mark-good,
+#   which keeps a new slot only if the access point comes up
+# The bundle is downloaded with busybox wget, already in the image.
+SUMMARY:${PN}-update = "Signed A/B updates with RAUC"
+RDEPENDS:${PN}-update = "\
+    rauc \
 "
