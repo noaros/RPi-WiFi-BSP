@@ -72,8 +72,10 @@ scan() {
     return 1
 }
 
+# The name goes to awk through the environment: "awk -v" would turn iw's
+# \xNN escapes back into bytes, and a name with any would never match.
 network_seen() {
-    awk -v want="$ssid_iw" 'sub(/^[[:space:]]*SSID: /, "") && $0 == want { found = 1 }
+    want="$ssid_iw" awk 'sub(/^[[:space:]]*SSID: /, "") && $0 == ENVIRON["want"] { found = 1 }
         END { exit !found }'
 }
 
