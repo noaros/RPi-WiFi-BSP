@@ -3,15 +3,23 @@
 # signature and compatible string are checked and before anything is written.
 # A non-zero exit refuses the bundle.
 #
-# Refuses a bundle whose version (RAUC_MF_VERSION, from its manifest) is
-# older than the running system's (VERSION_ID in /etc/os-release; both come
-# from the distro's DISTRO_VERSION), so an old bundle, even a correctly
-# signed one, is not installed by mistake. A policy, not a protection: with
+# Refuses a bundle whose version (version= in the [update] section of its
+# manifest) is older than the running system's (VERSION_ID in
+# /etc/os-release; both come from the distro's DISTRO_VERSION), so an old
+# bundle, even a correctly signed one, is not installed by mistake. RAUC
+# gives a system handler the mounted bundle (RAUC_BUNDLE_MOUNT_POINT), not
+# the manifest's fields: RAUC_MF_VERSION is set only for a bundle's own hooks. A policy, not a protection: with
 # no secure boot, anyone who can write to the SD card can put any image on it.
 
 . /etc/os-release
 running=$VERSION_ID
-new=$RAUC_MF_VERSION
+new=$(awk -F= '/^\[/ { s = $0 } s == "[update]" && $1 == "version" { print $2 }' \
+    "$RAUC_BUNDLE_MOUNT_POINT/manifest.raucm")
+
+if [ -z "$new" ]; then
+    echo "Refusing bundle: no version in its manifest" >&2
+    exit 1
+fi
 
 # Compare dotted numbers field by field: 0.9.1 is newer than 0.9
 older=$(awk -v a="$new" -v b="$running" 'BEGIN {
