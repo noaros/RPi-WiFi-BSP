@@ -1,0 +1,35 @@
+#!/bin/sh
+### BEGIN INIT INFO
+# Provides:          rpi-ap-updater
+# Required-Start:    rauc-mark-good
+# Default-Start:     2 3 4 5
+# Default-Stop:      0 1 6
+# Short-Description: Check for updates and install them
+### END INIT INFO
+#
+# Starts /usr/sbin/rpi-ap-updater in the background, last at boot (S99,
+# after S99rauc-mark-good, which has kept or rejected the booted slot by then).
+
+PIDFILE=/var/run/rpi-ap-updater.pid
+
+case "$1" in
+start)
+    echo "Starting rpi-ap-updater"
+    start-stop-daemon -S -b -m -p $PIDFILE -x /usr/sbin/rpi-ap-updater
+    ;;
+stop)
+    echo "Stopping rpi-ap-updater"
+    start-stop-daemon -K -p $PIDFILE
+    rm -f $PIDFILE
+    ;;
+restart)
+    $0 stop
+    $0 start
+    ;;
+*)
+    echo "Usage: $0 {start|stop|restart}"
+    exit 1
+    ;;
+esac
+
+exit 0

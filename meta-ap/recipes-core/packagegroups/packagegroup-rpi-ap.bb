@@ -46,8 +46,10 @@ RDEPENDS:${PN}-nat = "\
 # - rauc: installs a bundle into the slot not running; brings its
 #   configuration (rauc-conf), fw_setenv for U-Boot, and rauc-mark-good,
 #   which keeps a new slot only if the access point comes up
-# The bundle is downloaded with busybox wget, already in the image.
-SUMMARY:${PN}-update = "Signed A/B updates with RAUC"
+# - rpi-ap-updater: asks the update server for a newer version and installs
+#   it, with no one on the Pi. Downloads with busybox wget.
+SUMMARY:${PN}-update = "Signed A/B updates with RAUC, found and installed by the Pi"
 RDEPENDS:${PN}-update = "\
     rauc \
+    rpi-ap-updater \
 "

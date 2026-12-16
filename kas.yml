@@ -37,6 +37,10 @@ local_conf_header:
   # image feature, defined in meta-ap's rpi-ap-image).
   test-tools: |
     EXTRA_IMAGE_FEATURES += "wifi-test"
+  # Development only: the Pi checks for updates every 2 minutes, not every
+  # hour (meta-ap's rpi-ap-updater), so tests do not wait.
+  update-checks: |
+    RPI_AP_UPDATE_INTERVAL = "120"
 
 # The Wi-Fi passphrase is never committed. kas passes AP_PASSPHRASE from the
 # environment to BitBake, and the hostapd build stops with an error if it is
@@ -44,10 +48,14 @@ local_conf_header:
 # Nor is the key that signs update bundles: RAUC_KEY_FILE and RAUC_CERT_FILE
 # are the paths of the signing key and its certificate, and the bundle build
 # (rpi-ap-bundle) stops with an error if they are not set.
+# Nor is the update server's address: UPDATE_URL is where the Pi looks for
+# updates (http://host:port, without a trailing slash), and the build of
+# rpi-ap-updater stops with an error if it is not set.
 env:
   AP_PASSPHRASE: null
   RAUC_KEY_FILE: null
   RAUC_CERT_FILE: null
+  UPDATE_URL: null
 
 repos:
   # Yocto base: BitBake, OpenEmbedded-Core, poky distro settings

@@ -1,0 +1,118 @@
+#!/bin/sh
+# rpi-ap-updater: find, install and keep updates without anyone on the Pi.
+#
+# Every INTERVAL seconds, fetch $UPDATE_URL/$MACHINE.latest from the update
+# server: one line, "VERSION BUNDLE-FILE". If VERSION is newer than the
+# running system's and has not failed before, download the bundle into /data,
+# install it with RAUC (which checks its signature, and the pre-install
+# handler its version) and reboot. rauc-mark-good then keeps the new slot or
+# goes back to the old one.
+#
+# A version is tried once. The state is kept in /data/rpi-ap-update:
+# - pending: the version just installed. At the next start, if the Pi runs
+#   it, the update worked; if not, the new slot was rolled back.
+# - failed: versions RAUC refused or that were rolled back. Never tried again,
+#   so a bad update cannot be installed and rolled back over and over.
+#
+# Configuration: /etc/rpi-ap-updater.conf (UPDATE_URL, MACHINE, INTERVAL).
+
+. /etc/rpi-ap-updater.conf
+
+STATE=/data/rpi-ap-update
+BUNDLE=$STATE/update.raucb
+
+log() {
+    echo "rpi-ap-updater: $*" > /dev/console
+    logger -t rpi-ap-updater "$*"
+}
+
+running_version() {
+    . /etc/os-release
+    echo "$VERSION_ID"
+}
+
+# newer A B: true if dotted version A is newer than B (0.10 is newer than 0.9)
+newer() {
+    awk -v a="$1" -v b="$2" 'BEGIN {
+        n = split(a, x, "."); m = split(b, y, ".")
+        for (i = 1; i <= (n > m ? n : m); i++) {
+            if (x[i] + 0 > y[i] + 0) exit 0
+            if (x[i] + 0 < y[i] + 0) exit 1
+        }
+        exit 1
+    }'
+}
+
+check() {
+    running=$(running_version)
+    if ! latest=$(wget -q -T 30 -O - "$UPDATE_URL/$MACHINE.latest" 2> /dev/null); then
+        log "cannot reach the update server; trying again in $INTERVAL s"
+        return
+    fi
+    set -- $latest
+    version=$1
+    file=$2
+    if ! echo "$version" | grep -q -E '^[0-9]+(\.[0-9]+)*$' ||
+            ! echo "$file" | grep -q -E '^[A-Za-z0-9._-]+\.raucb$'; then
+        log "the server's $MACHINE.latest is not valid; trying again in $INTERVAL s"
+        return
+    fi
+    if ! newer "$version" "$running"; then
+        log "up to date: running $running, the server has $version"
+        return
+    fi
+    if grep -q -x -F "$version" "$STATE/failed" 2> /dev/null; then
+        log "skipping $version: it failed before; running $running"
+        return
+    fi
+
+    log "downloading $version ($file)"
+    rm -f "$BUNDLE"
+    if ! wget -q -T 60 -O "$BUNDLE" "$UPDATE_URL/$file" 2> /dev/null; then
+        rm -f "$BUNDLE"
+        log "download of $version failed; trying again in $INTERVAL s"
+        return
+    fi
+    log "installing $version"
+    if rauc install "$BUNDLE" > "$STATE/install.log" 2>&1; then
+        rm -f "$BUNDLE"
+        echo "$version" > "$STATE/pending"
+        sync
+        log "installed $version; rebooting into it"
+        reboot
+        exit 0
+    fi
+    rm -f "$BUNDLE"
+    echo "$version" >> "$STATE/failed"
+    sync
+    log "RAUC refused $version, not trying it again: $(grep -E 'failed|rejected|mismatch|Refusing' "$STATE/install.log" | tail -n 1)"
+}
+
+mkdir -p "$STATE"
+
+# rauc-mark-good runs first at boot. If it marked this slot bad, the Pi is
+# about to reboot into the other slot: do nothing here.
+slot=$(sed -n 's/.*rauc\.slot=\([^ ]*\).*/\1/p' /proc/cmdline)
+if [ "$(fw_printenv "BOOT_${slot}_LEFT" 2> /dev/null | cut -d= -f2)" = 0 ]; then
+    log "slot $slot is marked bad; not checking for updates"
+    exit 0
+fi
+
+# The result of the last update
+if [ -f "$STATE/pending" ]; then
+    pending=$(cat "$STATE/pending")
+    running=$(running_version)
+    if [ "$pending" = "$running" ]; then
+        log "update to $pending worked: running it from slot $slot"
+    else
+        echo "$pending" >> "$STATE/failed"
+        log "update to $pending was rolled back (running $running); not trying it again"
+    fi
+    rm -f "$STATE/pending"
+    sync
+fi
+
+while true; do
+    check
+    sleep "$INTERVAL"
+done
